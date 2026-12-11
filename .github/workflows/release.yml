@@ -42,7 +42,7 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
-          APPIMG="$(ls -1 out/gworker-imager-*-x86_64.AppImage | head -n1)"
+          APPIMG="$(realpath out/gworker-imager-*-x86_64.AppImage | head -n1)"
           TMP_EXT="$(mktemp -d)"
           (cd "$TMP_EXT" && "$APPIMG" --appimage-extract >/dev/null)
           test -f "${TMP_EXT}/squashfs-root/usr/share/gworker/payload/gworker.conf.example"
