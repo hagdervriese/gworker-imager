@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure personal gworker.conf is not committed
+        run: |
+          if [[ -e payload/gworker.conf ]]; then
+            echo "::error::payload/gworker.conf must NOT be committed (commit payload/gworker.conf.example instead)."
+            exit 1
+          fi
+          test -f payload/gworker.conf.example
+
+      - name: Bash syntax check (bash -n)
+        run: find . -name '*.sh' -not -path './build/*' -exec bash -n {} +
+
+      - name: ShellCheck static analysis (errors)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          find . -name '*.sh' -not -path './build/*' -print0 \
+            | xargs -0 shellcheck -S error -x
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python bytecode compile check
+        run: |
+          python3 -m compileall -q imager/gworker_imager imager/tests
+
+      - name: Run gWorker Imager unit tests
+        run: |
+          PYTHONPATH=imager python3 -m unittest discover -s imager/tests -v

@@ -1,0 +1,18 @@
+# ==============================================================================
+# gWorker Portable Applications Manifest (managed by appima in ~/Apps)
+# ==============================================================================
+# Format: SOURCE | DISPLAY_NAME | ASSET_GLOB_PATTERN
+# Managed by gWorker Imager (feel free to edit by hand too).
+# ==============================================================================
+
+# Google Antigravity Hub (latest official Linux release)
+@antigravity | Antigravity
+
+# Official Android Studio Linux tarball (~1.6 GB)
+@android-studio | Android Studio
+
+# Official LM Studio AppImage for local LLMs (~1.0 GB)
+@lm-studio | LM Studio
+
+# Arch System Health Command Center & Quiet Watcher
+https://github.com/hagdervriese/gworker-janitor | gWorker Janitor | *x86_64.AppImage

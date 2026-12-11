@@ -1,0 +1,142 @@
+# ==============================================================================
+# gWorker Official Arch Linux Packages (core + extra ONLY)
+# ==============================================================================
+# Installed fresh from official Arch mirrors via pacstrap during installation.
+# Lines starting with '#' and blank lines are ignored.
+# Hardware-specific packages (CPU ucode, GPU drivers, ROCm/CUDA, Docker,
+# Android/KVM deps) are added dynamically by install.sh based on gworker.conf.
+# ==============================================================================
+
+# --- Base System & LTS Kernel -------------------------------------------------
+base
+base-devel
+linux-lts
+linux-lts-headers
+linux-firmware
+mkinitcpio
+sudo
+nano
+vim
+less
+man-db
+man-pages
+bash-completion
+htop
+btop
+fastfetch
+curl
+wget
+jq
+git
+openssh
+openssl
+ca-certificates
+unzip
+zip
+tar
+zstd
+p7zip
+rsync
+reflector
+pacman-contrib
+inetutils
+gptfdisk
+parted
+ufw
+chrony
+
+# --- Bootloader, Btrfs & Snapper Rollbacks ------------------------------------
+grub
+efibootmgr
+btrfs-progs
+dosfstools
+e2fsprogs
+gptfdisk
+snapper
+snap-pac
+grub-btrfs
+inotify-tools
+
+# --- Networking & Audio -------------------------------------------------------
+networkmanager
+iwd
+bluez
+bluez-utils
+pipewire
+pipewire-alsa
+pipewire-pulse
+pipewire-jack
+wireplumber
+
+# --- Lean KDE Plasma 6 (Wayland) ----------------------------------------------
+plasma-desktop
+kwin
+sddm
+sddm-kcm
+xdg-desktop-portal
+xdg-desktop-portal-kde
+xdg-user-dirs
+kscreen
+kwallet-pam
+plasma-nm
+plasma-pa
+bluedevil
+powerdevil
+breeze
+breeze-gtk
+kde-gtk-config
+krdp
+freerdp
+
+# --- Essential KDE Utilities (No kde-applications bloat) ----------------------
+dolphin
+konsole
+kate
+spectacle
+ark
+gwenview
+kcalc
+kinfocenter
+plasma-systemmonitor
+lm_sensors
+nvme-cli
+firefox
+
+# --- Remote Client & Media (Full Codecs) --------------------------------------
+remmina
+libsecret
+vlc
+vlc-plugins-all
+
+# --- Fonts --------------------------------------------------------------------
+noto-fonts
+noto-fonts-emoji
+ttf-dejavu
+ttf-liberation
+ttf-jetbrains-mono-nerd
+
+# --- AppImage, appima & Google Chrome Runtime Prerequisites -------------------
+fuse2
+fuse3
+squashfs-tools
+libnotify
+alsa-lib
+gtk3
+libcups
+libxss
+libxtst
+nss
+xdg-utils
+
+# --- Core AI & Developer Runtimes (OpenCode, Python, Node) --------------------
+opencode
+opencode-desktop
+python
+python-pip
+uv
+nodejs
+npm
+ripgrep
+fd
+fzf
+tmux

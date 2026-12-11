@@ -1,0 +1,261 @@
+"""Unit tests for gworker_imager pure-Python core modules."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from gworker_imager.core.apps_manifest import load_apps_manifest, save_apps_manifest
+from gworker_imager.core.config import (
+    GWorkerConfig,
+    load_config,
+    save_config,
+    validate_config,
+)
+from gworker_imager.core.iso import check_official_iso_status
+from gworker_imager.core.paths import discover_paths
+from gworker_imager.core.runner import build_make_usb_cmd, build_vm_cmd, inspect_vm_image_cache
+from gworker_imager.core.usb import parse_lsblk_usb_devices
+
+
+class TestCore(unittest.TestCase):
+    def setUp(self) -> None:
+        self.paths = discover_paths()
+
+    def test_discover_repo_root(self) -> None:
+        self.assertTrue(self.paths.make_usb_script.is_file())
+        self.assertTrue(self.paths.gworker_conf_example.is_file())
+        self.assertTrue(self.paths.gworker_conf.is_file())
+
+    def test_discover_seeds_conf_from_example(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "make-usb.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            (root / "payload").mkdir()
+            (root / "payload" / "gworker.conf.example").write_text(
+                self.paths.gworker_conf_example.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            p = discover_paths(override_root=root)
+            self.assertTrue(p.gworker_conf.is_file())
+            cfg = load_config(p.gworker_conf)
+            self.assertEqual(cfg.USERNAME, "gworker")
+            self.assertEqual(cfg.WIFI_PASSWORD, "")
+            self.assertEqual(cfg.PORTAINER_PASSWORD, "")
+
+    def test_config_roundtrip_preserves_comments(self) -> None:
+        orig_cfg = load_config(self.paths.gworker_conf_example)
+        self.assertEqual(orig_cfg.HOSTNAME, "gworker")
+        self.assertEqual(orig_cfg.ENABLE_XCHANGE_SHARE, "true")
+
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "gworker.conf"
+            dest.write_text(self.paths.gworker_conf_example.read_text(encoding="utf-8"), encoding="utf-8")
+            orig_cfg.HOSTNAME = "my-rig"
+            orig_cfg.RDP_PORT = "4000"
+            orig_cfg.PORTAINER_PASSWORD = "super-secure-12plus"
+            orig_cfg.INSTALL_BLENDER = "true"
+            orig_cfg.INSTALL_BLENDER_MCP = "true"
+            save_config(orig_cfg, dest)
+
+            raw = dest.read_text(encoding="utf-8")
+            self.assertIn("# gWorker Unattended Installation Configuration", raw)
+            reloaded = load_config(dest)
+            self.assertEqual(reloaded.HOSTNAME, "my-rig")
+            self.assertEqual(reloaded.RDP_PORT, "4000")
+            self.assertEqual(reloaded.PORTAINER_PASSWORD, "super-secure-12plus")
+            self.assertEqual(reloaded.INSTALL_BLENDER, "true")
+            self.assertEqual(reloaded.INSTALL_BLENDER_MCP, "true")
+
+    def test_config_validation(self) -> None:
+        bad = GWorkerConfig(
+            HOSTNAME="bad host!",
+            USERNAME="BadUser",
+            PASSWORD="",
+            ROOT_SIZE_GB="10",
+            RDP_PORT="99999",
+            PORTAINER_PASSWORD="short",
+        )
+        errs = validate_config(bad)
+        self.assertEqual(len(errs), 6)
+
+        good = GWorkerConfig(PORTAINER_PASSWORD="twelve-chars-ok")
+        self.assertEqual(validate_config(good), [])
+
+    def test_usb_parser_excludes_internal_os_disks(self) -> None:
+        sample = {
+            "blockdevices": [
+                {
+                    "name": "nvme0n1",
+                    "path": "/dev/nvme0n1",
+                    "size": 500_000_000_000,
+                    "tran": "nvme",
+                    "rm": False,
+                    "type": "disk",
+                    "model": "Samsung 990",
+                    "children": [{"name": "nvme0n1p2", "mountpoint": "/"}],
+                },
+                {
+                    "name": "sda",
+                    "path": "/dev/sda",
+                    "size": 61_500_000_000,
+                    "tran": "usb",
+                    "rm": True,
+                    "type": "disk",
+                    "vendor": "SanDisk",
+                    "model": "Ultra",
+                    "children": [
+                        {"name": "sda1", "label": "GWORK_BOOT", "size": 2_147_483_648},
+                        {"name": "sda2", "label": "GWORKER", "size": 268_435_456, "mountpoint": "/run/media/hag/GWORKER"},
+                        {"name": "sda3", "label": "GWORK_CACHE", "size": 59_000_000_000},
+                    ],
+                },
+            ]
+        }
+        devices = parse_lsblk_usb_devices(json.dumps(sample))
+        self.assertEqual(len(devices), 1)
+        dev = devices[0]
+        self.assertEqual(dev.path, "/dev/sda")
+        self.assertTrue(dev.is_gworker_stick)
+        self.assertTrue(dev.has_gwork_cache)
+        self.assertEqual(dev.payload_mountpoint, "/run/media/hag/GWORKER")
+
+    def test_apps_manifest_roundtrip(self) -> None:
+        enabled, custom = load_apps_manifest(self.paths.apps_txt)
+        self.assertTrue(enabled["@antigravity"])
+        self.assertTrue(enabled["@android-studio"])
+        self.assertTrue(enabled["@lm-studio"])
+        self.assertTrue(enabled["https://github.com/hagdervriese/gworker-janitor"])
+
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "apps.txt"
+            enabled["@lm-studio"] = False
+            save_apps_manifest(dest, enabled, ["https://github.com/obsidianmd/obsidian-releases | Obsidian | *.AppImage"])
+            re_enabled, re_custom = load_apps_manifest(dest)
+            self.assertFalse(re_enabled["@lm-studio"])
+            self.assertEqual(len(re_custom), 1)
+
+    def test_runner_command_builders(self) -> None:
+        cmd_dev = build_make_usb_cmd(
+            self.paths,
+            "device",
+            "/dev/sda",
+            iso_path=Path("/tmp/archlinux-x86_64.iso"),
+            clear_cache=False,
+            overwrite_config=True,
+            seed_cache_from=Path("/tmp/gworker-usb.img"),
+            use_pkexec=True,
+        )
+        self.assertEqual(cmd_dev[0], "pkexec")
+        self.assertIn("--device", cmd_dev)
+        self.assertIn("--yes", cmd_dev)
+        self.assertIn("--seed-cache-from", cmd_dev)
+        self.assertNotIn("--clear-cache", cmd_dev)
+
+        cmd_img = build_make_usb_cmd(
+            self.paths,
+            "image",
+            "/tmp/gworker-usb.img",
+            overwrite_config=True,
+            use_pkexec=True,
+        )
+        self.assertIn("--overwrite-config", cmd_img)
+
+        cmd_vm = build_vm_cmd(self.paths, "boot-disk")
+        self.assertEqual(cmd_vm[-1], "--boot-disk")
+
+    def test_inspect_vm_image_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            missing = Path(td) / "missing.img"
+            info = inspect_vm_image_cache(missing)
+            self.assertFalse(info.image_exists)
+            self.assertFalse(info.has_cached_data)
+
+            # Build a synthetic GPT image with a GWORK_CACHE ext4 superblock
+            img = Path(td) / "test.img"
+            buf = bytearray(2 * 1024 * 1024)  # 2 MiB sparse test image
+            # GPT header at LBA 1 (offset 512)
+            buf[512:520] = b"EFI PART"
+            struct.pack_into("<Q", buf, 512 + 72, 2)    # part_entry_lba = 2
+            struct.pack_into("<I", buf, 512 + 80, 4)    # num_entries = 4
+            struct.pack_into("<I", buf, 512 + 84, 128)  # entry_size = 128
+
+            # Partition entry 3 at LBA 2 (offset 1024): GWORK_CACHE starting at LBA 2048
+            ent_off = 1024
+            struct.pack_into("<Q", buf, ent_off + 32, 2048)
+            name_bytes = "GWORK_CACHE".encode("utf-16le")
+            buf[ent_off + 56 : ent_off + 56 + len(name_bytes)] = name_bytes
+
+            # Ext4 superblock at LBA 2048 * 512 + 1024
+            sb_off = 2048 * 512 + 1024
+            struct.pack_into("<I", buf, sb_off + 0, 1000)     # inodes_count
+            struct.pack_into("<I", buf, sb_off + 4, 200000)   # total_blocks (4K blocks -> ~781 MiB)
+            struct.pack_into("<I", buf, sb_off + 12, 150000)  # free_blocks -> 50000 used (~195 MiB)
+            struct.pack_into("<I", buf, sb_off + 16, 850)     # free_inodes -> 150 used (136 cached items)
+            struct.pack_into("<I", buf, sb_off + 24, 2)       # log_block_size = 2 -> 4096 bytes
+            struct.pack_into("<H", buf, sb_off + 56, 0xEF53)  # ext4 magic
+            img.write_bytes(buf)
+
+            populated = inspect_vm_image_cache(img)
+            self.assertTrue(populated.image_exists)
+            self.assertTrue(populated.has_cache_partition)
+            self.assertTrue(populated.has_cached_data)
+            self.assertEqual(populated.cached_items, 136)
+            self.assertGreater(populated.used_mib, 150)
+
+            # Reset to empty GWORK_CACHE (only 14 base inodes used)
+            struct.pack_into("<I", buf, sb_off + 16, 986)
+            img.write_bytes(buf)
+            empty = inspect_vm_image_cache(img)
+            self.assertTrue(empty.has_cache_partition)
+            self.assertFalse(empty.has_cached_data)
+            self.assertEqual(empty.cached_items, 0)
+
+    def test_check_official_iso_status(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            iso = Path(td) / "archlinux-x86_64.iso"
+
+            # 1. Missing file does not query the network
+            with mock.patch("gworker_imager.core.iso.fetch_official_iso_sha256") as m_fetch:
+                st = check_official_iso_status(iso)
+                m_fetch.assert_not_called()
+                self.assertFalse(st.exists)
+                self.assertFalse(st.is_latest_verified)
+
+            payload = b"fake-arch-iso-content"
+            iso.write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+
+            # 2. Matching SHA-256 -> verified latest
+            with mock.patch("gworker_imager.core.iso.fetch_official_iso_sha256", return_value=digest):
+                st = check_official_iso_status(iso)
+                self.assertTrue(st.exists)
+                self.assertTrue(st.is_latest_verified)
+                self.assertEqual(st.actual_sha256, digest)
+                self.assertEqual(st.error, "")
+
+            # 3. Mismatched SHA-256 -> outdated
+            with mock.patch("gworker_imager.core.iso.fetch_official_iso_sha256", return_value="0" * 64):
+                st = check_official_iso_status(iso)
+                self.assertTrue(st.exists)
+                self.assertFalse(st.is_latest_verified)
+                self.assertEqual(st.error, "")
+
+            # 4. Network error -> graceful fallback with error message
+            with mock.patch(
+                "gworker_imager.core.iso.fetch_official_iso_sha256",
+                side_effect=OSError("network unreachable"),
+            ):
+                st = check_official_iso_status(iso)
+                self.assertTrue(st.exists)
+                self.assertFalse(st.is_latest_verified)
+                self.assertIn("network unreachable", st.error)
+
+
+if __name__ == "__main__":
+    unittest.main()

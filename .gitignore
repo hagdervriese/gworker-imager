@@ -1,0 +1,27 @@
+# Personal configuration (contains user passwords, Wi-Fi & SSH keys)
+# Commit payload/gworker.conf.example instead!
+payload/gworker.conf
+payload/logs/
+
+# Build outputs & temporary directories
+build/
+out/
+work/
+*.iso
+*.img
+*.AppImage
+*.log
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+
+# Office / editor scratch files
+*.odt
+.~lock.*
+*.swp
+*~
+.DS_Store

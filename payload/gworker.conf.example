@@ -1,0 +1,151 @@
+# ==============================================================================
+# gWorker Unattended Installation Configuration (Public Template)
+# ==============================================================================
+# Copy this file to payload/gworker.conf (or launch ./run-imager.sh, which
+# creates payload/gworker.conf automatically). All values are standard bash
+# KEY="VALUE" assignments.
+# ==============================================================================
+
+# --- Identity & Localization --------------------------------------------------
+HOSTNAME="gworker"
+USERNAME="gworker"
+
+# User login password. Supports either plaintext or a pre-hashed SHA-512 string
+# (starting with "$6$", generated via: openssl passwd -6).
+# IMPORTANT: Change "changeme" before installing!
+PASSWORD="changeme"
+
+# Root password. Leave blank to lock root login (recommended; user has sudo),
+# or set a password / SHA-512 hash.
+ROOT_PASSWORD=""
+
+# Examples: "UTC", "Europe/Berlin", "America/New_York"
+TIMEZONE="UTC"
+# Examples: "en_US.UTF-8", "de_DE.UTF-8"
+LOCALE="en_US.UTF-8"
+# Additional locales to generate in /etc/locale.gen (space- or comma-separated)
+# so KDE Region & Language can switch seamlessly without PackageKit errors.
+EXTRA_LOCALES=""
+# Console & Plasma keyboard layout (examples: "us", "de-latin1", "uk", "fr")
+KEYMAP="us"
+
+# --- Disk & Partitioning ------------------------------------------------------
+# "auto" selects the sole internal non-USB drive (fails safely if multiple
+# internal drives are found). Or specify an explicit device, e.g. "/dev/nvme0n1".
+TARGET_DISK="auto"
+
+# Size in GiB for the "/" Btrfs system partition (Snapper snapshots live here).
+# Remaining disk space is dedicated to "/home".
+ROOT_SIZE_GB="100"
+
+# Filesystem for the dedicated "/home" partition: "ext4" or "btrfs".
+HOME_FS="ext4"
+
+# Reinstall mode:
+#   "false" = Fresh install (wipes entire disk: /boot, /, and /home).
+#   "true"  = OS reinstall only (wipes /boot and /, preserves existing /home
+#             partition with label GWORKER_HOME untouched!).
+PRESERVE_HOME="false"
+
+# Optional full-disk encryption (LUKS2). Keep "false" for headless remote boot
+# so the PC boots straight into RDP/SSH without a local keyboard passphrase.
+ENABLE_LUKS="false"
+
+# --- Hardware, Mirrors & Stack ------------------------------------------------
+# GPU profile: "auto" (detects via lspci), "amd", "nvidia", "intel", or "none".
+GPU_VENDOR="auto"
+
+# Reflector mirror country list (comma-separated, e.g. "Germany,Netherlands,France").
+# Leave empty to select the fastest global HTTPS mirrors.
+MIRROR_COUNTRIES=""
+
+# Smart USB Install Cache (Partition 3, LABEL=GWORK_CACHE, ext4):
+# Always checks upstream versions first; reuses cached files when already up to
+# date and downloads only changed packages/apps into the USB cache.
+USE_USB_CACHE="true"
+
+# Optional workstation components (installed fresh from official Arch repos)
+INSTALL_LOCAL_LLM="false"      # Optional background Ollama daemon (LM Studio is in apps.txt!)
+INSTALL_ANTIGRAVITY_CLI="true" # Installs official Antigravity CLI (`agy`) to ~/.local/bin/agy
+INSTALL_DOCKER="true"          # Installs Docker, Compose, Buildx + docker group
+INSTALL_PORTAINER="true"       # Auto-deploys Portainer CE web UI on first boot
+# Optional Portainer admin credentials for 100% hands-off setup (avoids the
+# 5-minute security timeout & setup-token prompt!).
+# PORTAINER_USER defaults to USERNAME if left blank.
+# IMPORTANT: Portainer requires PORTAINER_PASSWORD to be at least 12 characters!
+# Leave PORTAINER_PASSWORD blank to configure Portainer manually later.
+PORTAINER_USER=""
+PORTAINER_PASSWORD=""
+INSTALL_ANDROID_DEPS="true"    # Installs OpenJDK, adb/fastboot, udev rules, KVM/QEMU
+INSTALL_BLENDER="false"        # Optional: Installs Blender + libdecor from official Arch repos
+INSTALL_BLENDER_MCP="true"     # When INSTALL_BLENDER=true: installs MCP for Blender + Antigravity config
+
+# --- Network (Live Installer & Installed System) ------------------------------
+# Leave WIFI_SSID empty when using Ethernet (recommended).
+WIFI_SSID=""
+WIFI_PASSWORD=""
+
+# --- Desktop (Stock KDE Plasma 6 Wayland) -------------------------------------
+# Official stock KDE Breeze look-and-feel: "breeze-dark" or "breeze-light".
+KDE_THEME="breeze-dark"
+# Panel layout applied on first login:
+#   "gworker" = 32px top bar (centered clock, tray, shutdown) + 46px left dock
+#   "default" = stock KDE single bottom taskbar
+KDE_LAYOUT="gworker"
+
+# --- Browser & Native Desktop Web Apps (Google Chrome direct from Google) -----
+INSTALL_GOOGLE_CHROME="true"   # Installs Google Chrome directly from dl.google.com
+INSTALL_GEMINI_APP="true"      # Adds "Gemini" standalone desktop app in KDE menu
+INSTALL_PORTAINER_APP="true"   # Adds "Portainer" standalone desktop app in KDE menu
+
+# --- Headless Remote Access (Remmina RDP + OpenSSH) ---------------------------
+# Enables SDDM auto-login into Plasma 6 Wayland so KRDP is ready immediately
+# after pressing the power button with the monitor switched off.
+ENABLE_HEADLESS_RDP="true"
+
+# Lock the local screen immediately after SDDM auto-login so physical access
+# still requires your password. Set to "false" if your Remmina client hits a
+# black screen on locked sessions with your GPU driver.
+HEADLESS_AUTOLOCK="true"
+
+# Prevent idle standby on remote desktops (avoids unreachable workstation & GPU
+# S3 wakeup crashes). "auto" disables suspend on desktops (no battery) while
+# keeping normal sleep on laptops; or set "true" / "false".
+DISABLE_AUTO_SUSPEND="auto"
+
+# Force a kernel DRM output (video=<connected-port>:<res>D) in GRUB for headless
+# desktops whose monitor drops signal completely when switched off.
+# Keep "false" by default (safe across all GPUs); set "auto" only if needed.
+FORCE_HEADLESS_DISPLAY="false"     # "false" (default) or "auto" (connected port only)
+HEADLESS_RESOLUTION="1920x1080@60"
+
+# RDP port (default 3389). KRDP uses PAM authentication (your USERNAME/PASSWORD).
+RDP_PORT="3389"
+
+# Optional SSH public key for passwordless SSH access (e.g. "ssh-ed25519 AAAA...").
+SSH_AUTHORIZED_KEY=""
+
+# Allow SSH password login ("yes" or "no"). Set to "no" once SSH_AUTHORIZED_KEY is set.
+SSH_PASSWORD_AUTH="yes"
+
+# --- LAN File Exchange Share (~/xchange via SMB3 + Avahi + WSDD) --------------
+ENABLE_XCHANGE_SHARE="true"    # Shares ~/xchange strictly on private LAN subnets
+XCHANGE_SHARE_MODE="auth"      # "auth" (username + password) or "guest"
+
+# --- Portable Apps (~/Apps + appima) ------------------------------------------
+# Automatically fetch & integrate the latest appima release from GitHub on first boot.
+INSTALL_APPIMA="true"
+APPIMA_REPO="https://github.com/hagdervriese/appima"
+APPIMA_CHECK_INTERVAL="daily"  # "off", "6h", "daily", or "weekly"
+
+# --- Unified System Updater & Janitor Watcher ---------------------------------
+# Updates Arch (Snapper-protected), Google Chrome, Portainer CE, and appima.
+# Schedule: "off" (manual via `sudo gworker-update`), "daily", or "weekly".
+AUTO_UPDATE_SCHEDULE="weekly"
+
+# Quiet zero-token background health watcher for gWorker Janitor ("off", "daily", "weekly").
+JANITOR_WATCHER_INTERVAL="weekly"
+
+# --- Post-Install Behavior ----------------------------------------------------
+# Automatically reboot after N seconds on completion, or "0" to wait for Enter.
+AUTO_REBOOT_SECONDS="0"

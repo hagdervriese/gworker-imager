@@ -1,0 +1,2 @@
+# Drop optional offline .AppImage or .tar.gz packages here.
+# They will be automatically installed and integrated into ~/Apps via appima.
