@@ -13,7 +13,10 @@ from unittest import mock
 from gworker_imager.core.apps_manifest import load_apps_manifest, save_apps_manifest
 from gworker_imager.core.config import (
     GWorkerConfig,
+    discover_keymaps,
+    discover_timezones,
     load_config,
+    parse_keymap_value,
     save_config,
     validate_config,
 )
@@ -86,6 +89,19 @@ class TestCore(unittest.TestCase):
 
         good = GWorkerConfig(PORTAINER_PASSWORD="twelve-chars-ok")
         self.assertEqual(validate_config(good), [])
+
+    def test_timezone_and_keymap_discovery(self) -> None:
+        tzs = discover_timezones()
+        self.assertEqual(tzs[0], "UTC")
+        self.assertIn("Europe/Berlin", tzs)
+        self.assertIn("America/New_York", tzs)
+
+        kms = discover_keymaps()
+        km_ids = [k for k, _lbl in kms]
+        self.assertIn("us", km_ids)
+        self.assertIn("de-latin1", km_ids)
+        self.assertEqual(parse_keymap_value("de-latin1 — German (Standard)"), "de-latin1")
+        self.assertEqual(parse_keymap_value("fr-latin9"), "fr-latin9")
 
     def test_usb_parser_excludes_internal_os_disks(self) -> None:
         sample = {

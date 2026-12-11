@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QCompleter,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -38,9 +39,12 @@ from gworker_imager import __version__
 from gworker_imager.core.apps_manifest import BUILTIN_APPS, load_apps_manifest, save_apps_manifest
 from gworker_imager.core.config import (
     GWorkerConfig,
+    discover_keymaps,
     discover_ssh_pubkeys,
+    discover_timezones,
     hash_password_sha512,
     load_config,
+    parse_keymap_value,
     save_config,
     validate_config,
 )
@@ -300,19 +304,38 @@ class ImagerMainWindow(QMainWindow):
         ssh_row.addWidget(self.edit_ssh_key, 1)
         ssh_row.addWidget(self.btn_import_ssh)
 
-        self.edit_timezone = QLineEdit()
+        self.combo_timezone = QComboBox()
+        self.combo_timezone.setEditable(True)
+        self.combo_timezone.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.combo_timezone.addItems(discover_timezones())
+        tz_completer = QCompleter(self.combo_timezone.model(), self.combo_timezone)
+        tz_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        tz_completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.combo_timezone.setCompleter(tz_completer)
+        self.combo_timezone.setToolTip("Type to filter (e.g. 'Berlin', 'New_York') or pick from the list")
+
         self.edit_locale = QLineEdit()
         self.edit_extra_locales = QLineEdit()
-        self.edit_keymap = QLineEdit()
+
+        self.combo_keymap = QComboBox()
+        self.combo_keymap.setEditable(True)
+        self.combo_keymap.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        for km_id, km_label in discover_keymaps():
+            self.combo_keymap.addItem(km_label, km_id)
+        km_completer = QCompleter(self.combo_keymap.model(), self.combo_keymap)
+        km_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        km_completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.combo_keymap.setCompleter(km_completer)
+        self.combo_keymap.setToolTip("Type a language or keymap (e.g. 'German', 'de-latin1', 'us') or pick from the list")
 
         id_form.addRow("Hostname:", self.edit_hostname)
         id_form.addRow("Username:", self.edit_username)
         id_form.addRow("Login Password:", pw_row)
         id_form.addRow("SSH Public Key:", ssh_row)
-        id_form.addRow("Timezone:", self.edit_timezone)
+        id_form.addRow("Timezone:", self.combo_timezone)
         id_form.addRow("Primary Locale:", self.edit_locale)
         id_form.addRow("Extra Locales:", self.edit_extra_locales)
-        id_form.addRow("Keyboard Layout:", self.edit_keymap)
+        id_form.addRow("Keyboard Layout:", self.combo_keymap)
         layout.addWidget(id_box)
 
         # Disk & Persistence
@@ -669,10 +692,18 @@ class ImagerMainWindow(QMainWindow):
         self.edit_username.setText(c.USERNAME)
         self.edit_password.setText(c.PASSWORD)
         self.edit_ssh_key.setText(c.SSH_AUTHORIZED_KEY)
-        self.edit_timezone.setText(c.TIMEZONE)
+        tz_idx = self.combo_timezone.findText(c.TIMEZONE, Qt.MatchFlag.MatchFixedString)
+        if tz_idx >= 0:
+            self.combo_timezone.setCurrentIndex(tz_idx)
+        else:
+            self.combo_timezone.setCurrentText(c.TIMEZONE)
         self.edit_locale.setText(c.LOCALE)
         self.edit_extra_locales.setText(c.EXTRA_LOCALES)
-        self.edit_keymap.setText(c.KEYMAP)
+        km_idx = self.combo_keymap.findData(c.KEYMAP)
+        if km_idx >= 0:
+            self.combo_keymap.setCurrentIndex(km_idx)
+        else:
+            self.combo_keymap.setCurrentText(c.KEYMAP)
 
         self.edit_target_disk.setText(c.TARGET_DISK)
         self.spin_root_gb.setValue(int(c.ROOT_SIZE_GB) if c.ROOT_SIZE_GB.isdigit() else 100)
@@ -721,10 +752,10 @@ class ImagerMainWindow(QMainWindow):
         c.USERNAME = self.edit_username.text().strip()
         c.PASSWORD = self.edit_password.text()
         c.SSH_AUTHORIZED_KEY = self.edit_ssh_key.text().strip()
-        c.TIMEZONE = self.edit_timezone.text().strip()
+        c.TIMEZONE = self.combo_timezone.currentText().strip() or "UTC"
         c.LOCALE = self.edit_locale.text().strip()
         c.EXTRA_LOCALES = self.edit_extra_locales.text().strip()
-        c.KEYMAP = self.edit_keymap.text().strip()
+        c.KEYMAP = parse_keymap_value(self.combo_keymap.currentText()) or "us"
 
         c.TARGET_DISK = self.edit_target_disk.text().strip() or "auto"
         c.ROOT_SIZE_GB = str(self.spin_root_gb.value())

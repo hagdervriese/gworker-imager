@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gworker-imager"
-version = "0.1.0"
+version = "0.1.1"
 description = "Guided Qt 6 USB Media Creator & VM Preview Wizard for gWorker Arch Linux"
 requires-python = ">=3.11"
 dependencies = []

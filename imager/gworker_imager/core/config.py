@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import zoneinfo
 from dataclasses import dataclass, fields
 from pathlib import Path
 
@@ -217,3 +218,123 @@ def discover_ssh_pubkeys() -> list[tuple[str, str]]:
         except (OSError, IndexError):
             continue
     return found
+
+
+_TZ_PREFIXES = (
+    "Africa/",
+    "America/",
+    "Antarctica/",
+    "Arctic/",
+    "Asia/",
+    "Atlantic/",
+    "Australia/",
+    "Europe/",
+    "Indian/",
+    "Pacific/",
+)
+
+_FALLBACK_TIMEZONES = [
+    "UTC",
+    "America/Chicago",
+    "America/Denver",
+    "America/Los_Angeles",
+    "America/New_York",
+    "America/Sao_Paulo",
+    "America/Toronto",
+    "Asia/Dubai",
+    "Asia/Kolkata",
+    "Asia/Seoul",
+    "Asia/Shanghai",
+    "Asia/Singapore",
+    "Asia/Tokyo",
+    "Australia/Melbourne",
+    "Australia/Sydney",
+    "Europe/Amsterdam",
+    "Europe/Athens",
+    "Europe/Berlin",
+    "Europe/Brussels",
+    "Europe/Budapest",
+    "Europe/Copenhagen",
+    "Europe/Dublin",
+    "Europe/Helsinki",
+    "Europe/Lisbon",
+    "Europe/London",
+    "Europe/Madrid",
+    "Europe/Oslo",
+    "Europe/Paris",
+    "Europe/Prague",
+    "Europe/Rome",
+    "Europe/Stockholm",
+    "Europe/Vienna",
+    "Europe/Warsaw",
+    "Europe/Zurich",
+    "Pacific/Auckland",
+]
+
+COMMON_KEYMAPS: list[tuple[str, str]] = [
+    ("us", "English (US)"),
+    ("uk", "English (UK)"),
+    ("de-latin1", "German (Standard)"),
+    ("de-latin1-nodeadkeys", "German (No Dead Keys)"),
+    ("de_CH-latin1", "German (Switzerland)"),
+    ("fr-latin9", "French (AZERTY)"),
+    ("fr_CH-latin1", "French (Switzerland)"),
+    ("es", "Spanish"),
+    ("it", "Italian"),
+    ("nl", "Dutch"),
+    ("be-latin1", "Belgian"),
+    ("pt-latin1", "Portuguese"),
+    ("br-abnt2", "Portuguese (Brazil)"),
+    ("sv-latin1", "Swedish"),
+    ("no", "Norwegian"),
+    ("dk", "Danish"),
+    ("fi", "Finnish"),
+    ("pl", "Polish"),
+    ("cz", "Czech"),
+    ("hu", "Hungarian"),
+    ("trq", "Turkish (Q)"),
+    ("ru", "Russian"),
+    ("jp106", "Japanese (106)"),
+    ("dvorak", "English (Dvorak)"),
+    ("colemak", "English (Colemak)"),
+]
+
+
+def discover_timezones() -> list[str]:
+    """Return canonical IANA timezones (UTC first), with a built-in fallback."""
+    try:
+        raw = zoneinfo.available_timezones()
+    except Exception:
+        raw = set()
+    zones = sorted(tz for tz in raw if tz.startswith(_TZ_PREFIXES))
+    if not zones:
+        return list(_FALLBACK_TIMEZONES)
+    return ["UTC", *zones]
+
+
+def discover_keymaps(kbd_dir: Path = Path("/usr/share/kbd/keymaps")) -> list[tuple[str, str]]:
+    """Return (keymap_id, display_label) pairs: popular Arch keymaps first, plus host keymaps."""
+    result: list[tuple[str, str]] = [(km, f"{km} — {label}") for km, label in COMMON_KEYMAPS]
+    seen = {km for km, _ in COMMON_KEYMAPS}
+    if kbd_dir.is_dir():
+        extras: set[str] = set()
+        for p in kbd_dir.rglob("*.map*"):
+            if "include" in p.parts:
+                continue
+            name = p.name
+            if name.endswith(".map.gz"):
+                km = name[:-7]
+            elif name.endswith(".map"):
+                km = name[:-4]
+            else:
+                continue
+            if km and km not in seen:
+                extras.add(km)
+        for km in sorted(extras):
+            result.append((km, km))
+    return result
+
+
+def parse_keymap_value(text: str) -> str:
+    """Extract the raw Arch KEYMAP identifier from a dropdown label or manual input."""
+    return text.split(" — ", 1)[0].strip()
