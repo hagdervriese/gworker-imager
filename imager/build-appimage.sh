@@ -16,16 +16,16 @@ VERSION="$(awk -F'"' '/^__version__/ {print $2; exit}' "${IMAGER_DIR}/gworker_im
 
 mkdir -p "$BUILD_DIR" "$OUT_DIR"
 
-# 1. Prepare clean build venv with PySide6 + PyInstaller
+# 1. Prepare clean build venv with PySide6 + PyInstaller + certifi (fallback CA bundle)
 VENV_DIR="${BUILD_DIR}/venv"
-if [[ ! -x "${VENV_DIR}/bin/pyinstaller" ]]; then
-    echo "[INFO] Creating build environment with PySide6 + PyInstaller..."
+if [[ ! -x "${VENV_DIR}/bin/pyinstaller" ]] || ! "${VENV_DIR}/bin/python" -c "import certifi" >/dev/null 2>&1; then
+    echo "[INFO] Creating/updating build environment with PySide6 + PyInstaller + certifi..."
     if command -v uv >/dev/null 2>&1; then
-        uv venv "$VENV_DIR"
-        uv pip install --python "${VENV_DIR}/bin/python" PySide6 pyinstaller
+        [[ -x "${VENV_DIR}/bin/python" ]] || uv venv "$VENV_DIR"
+        uv pip install --python "${VENV_DIR}/bin/python" PySide6 pyinstaller certifi
     else
-        python3 -m venv "$VENV_DIR"
-        "${VENV_DIR}/bin/pip" install --upgrade pip PySide6 pyinstaller
+        [[ -x "${VENV_DIR}/bin/python" ]] || python3 -m venv "$VENV_DIR"
+        "${VENV_DIR}/bin/pip" install --upgrade pip PySide6 pyinstaller certifi
     fi
 fi
 
@@ -36,6 +36,8 @@ PYTHONPATH="${IMAGER_DIR}" "${VENV_DIR}/bin/pyinstaller" \
     --noconfirm \
     --onedir \
     --name gworker-imager \
+    --collect-data certifi \
+    --hidden-import certifi \
     --distpath "${BUILD_DIR}/dist" \
     --workpath "${BUILD_DIR}/spec-work" \
     --specpath "${BUILD_DIR}" \
@@ -90,6 +92,19 @@ cat > "${APPDIR}/AppRun" <<'EOF'
 #!/usr/bin/env bash
 SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 export APPDIR="${SELF_DIR}"
+if [[ -z "${SSL_CERT_FILE:-}" ]]; then
+    for ca in \
+        /etc/ssl/certs/ca-certificates.crt \
+        /etc/ssl/cert.pem \
+        /etc/pki/tls/certs/ca-bundle.crt \
+        /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem \
+        /etc/ssl/ca-bundle.pem; do
+        if [[ -f "$ca" ]]; then
+            export SSL_CERT_FILE="$ca"
+            break
+        fi
+    done
+fi
 exec "${SELF_DIR}/usr/bin/gworker-imager" "$@"
 EOF
 chmod +x "${APPDIR}/AppRun"

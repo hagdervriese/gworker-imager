@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import ssl
 import threading
 import urllib.request
 from dataclasses import dataclass
@@ -15,6 +17,30 @@ OFFICIAL_ISO_URL = "https://geo.mirror.pkgbuild.com/iso/latest/archlinux-x86_64.
 OFFICIAL_SUMS_URL = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
 
 ProgressCb = Callable[[int, int, str], None]
+
+_SYSTEM_CA_BUNDLES = (
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/ssl/cert.pem",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/ssl/ca-bundle.pem",
+)
+
+
+def build_ssl_context() -> ssl.SSLContext:
+    """Create an SSLContext that locates CA certificates reliably across Linux distros & AppImages."""
+    env_ca = os.environ.get("SSL_CERT_FILE", "").strip()
+    if env_ca and Path(env_ca).is_file():
+        return ssl.create_default_context(cafile=env_ca)
+    for ca_path in _SYSTEM_CA_BUNDLES:
+        if Path(ca_path).is_file():
+            return ssl.create_default_context(cafile=ca_path)
+    try:
+        import certifi  # type: ignore[import-not-found]
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
 
 
 @dataclass(frozen=True)
@@ -73,7 +99,7 @@ def check_official_iso_status(
 def fetch_official_iso_sha256(timeout: int = 15) -> str:
     """Fetch the official SHA-256 checksum for the latest archlinux-x86_64.iso."""
     req = urllib.request.Request(OFFICIAL_SUMS_URL, headers={"User-Agent": "gworker-imager/0.1"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=build_ssl_context()) as resp:
         text = resp.read().decode("utf-8", errors="replace")
     for line in text.splitlines():
         parts = line.strip().split()
@@ -115,7 +141,7 @@ def download_file_stream(
     tmp = dest.with_suffix(dest.suffix + ".tmp")
     req = urllib.request.Request(url, headers={"User-Agent": "gworker-imager/0.1"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp, tmp.open("wb") as out:
+        with urllib.request.urlopen(req, timeout=30, context=build_ssl_context()) as resp, tmp.open("wb") as out:
             total = int(resp.headers.get("Content-Length") or 0)
             done = 0
             while True:
@@ -177,6 +203,7 @@ def resolve_upstream_app_urls(include_chrome: bool = True, enabled_apps: dict[st
     """Resolve current (name, filename, url) tuples for host-side GWORK_CACHE pre-warming."""
     enabled = enabled_apps or {}
     items: list[tuple[str, str, str]] = []
+    ssl_ctx = build_ssl_context()
 
     if include_chrome:
         try:
@@ -184,7 +211,7 @@ def resolve_upstream_app_urls(include_chrome: bool = True, enabled_apps: dict[st
                 "https://versionhistory.googleapis.com/v1/chrome/platforms/linux/channels/stable/versions?pageSize=1",
                 headers={"User-Agent": "gworker-imager/0.1"},
             )
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with urllib.request.urlopen(req, timeout=10, context=ssl_ctx) as r:
                 ver = (json.loads(r.read()).get("versions") or [{}])[0].get("version", "")
             if ver:
                 items.append(("Google Chrome", f"google-chrome-{ver}.deb", "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"))
@@ -197,7 +224,7 @@ def resolve_upstream_app_urls(include_chrome: bool = True, enabled_apps: dict[st
             "https://api.github.com/repos/hagdervriese/appima/releases/latest",
             headers={"User-Agent": "gworker-imager/0.1"},
         )
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=10, context=ssl_ctx) as r:
             assets = json.loads(r.read()).get("assets") or []
         app_asset = next((a for a in assets if str(a.get("name", "")).endswith("x86_64.AppImage")), None)
         if app_asset:
@@ -211,7 +238,7 @@ def resolve_upstream_app_urls(include_chrome: bool = True, enabled_apps: dict[st
                 "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/releases",
                 headers={"User-Agent": "gworker-imager/0.1"},
             )
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with urllib.request.urlopen(req, timeout=10, context=ssl_ctx) as r:
                 first = (json.loads(r.read()) or [{}])[0]
             ver, eid = first.get("version", ""), first.get("execution_id", "")
             if ver and eid:
@@ -223,7 +250,7 @@ def resolve_upstream_app_urls(include_chrome: bool = True, enabled_apps: dict[st
     if enabled.get("@android-studio", False):
         try:
             req = urllib.request.Request("https://developer.android.com/studio", headers={"User-Agent": "gworker-imager/0.1"})
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with urllib.request.urlopen(req, timeout=15, context=ssl_ctx) as r:
                 html = r.read().decode("utf-8", errors="replace")
             m = re.search(r'https://[^"\' <>]+android-studio[^"\' <>]+linux\.tar\.gz', html)
             if m:
@@ -239,7 +266,7 @@ def resolve_upstream_app_urls(include_chrome: bool = True, enabled_apps: dict[st
                 method="HEAD",
                 headers={"User-Agent": "gworker-imager/0.1"},
             )
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with urllib.request.urlopen(req, timeout=15, context=ssl_ctx) as r:
                 final_url = r.geturl()
             if final_url.endswith(".AppImage"):
                 items.append(("LM Studio", final_url.rsplit("/", 1)[-1], final_url))
