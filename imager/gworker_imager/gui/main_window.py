@@ -1098,7 +1098,7 @@ class ImagerMainWindow(QMainWindow):
         else:
             self.lbl_vm_status.setText(f"<span style='color:#e5c07b;'>{vm.missing_hint}</span>")
         self.btn_vm_install.setEnabled(vm.ready and not self._busy)
-        self.btn_vm_boot.setEnabled(vm.ready and self.paths.vm_target_disk.is_file() and not self._busy)
+        self.btn_vm_boot.setEnabled(vm.ready and not self._busy)
 
     def _refresh_setup_media_page(self) -> None:
         is_payload_only = self.rb_usb_payload.isChecked()
@@ -1387,6 +1387,16 @@ class ImagerMainWindow(QMainWindow):
                 self,
                 "Build VM Image First",
                 "Click '1. Build / Update VM Image' above before starting a fresh VM install.",
+            )
+            return
+        if action == "boot-disk" and not self.paths.vm_target_disk.is_file():
+            QMessageBox.information(
+                self,
+                "No Installed VM Found",
+                "No installed virtual machine disk exists yet.\n\n"
+                "Please set up the VM first:\n"
+                "1. Click '1. Build / Update VM Image'\n"
+                "2. Click '2. Start Fresh VM Install' and let the installation complete.",
             )
             return
         cmd = build_vm_cmd(self.paths, action)
