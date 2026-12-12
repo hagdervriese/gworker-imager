@@ -51,6 +51,37 @@ class TestCore(unittest.TestCase):
             self.assertEqual(cfg.WIFI_PASSWORD, "")
             self.assertEqual(cfg.PORTAINER_PASSWORD, "")
 
+    def test_appimage_workspace_preserves_conf_and_apps(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fake_home = Path(td) / "home"
+            fake_appdir = Path(td) / "appdir"
+            gw = fake_appdir / "usr" / "share" / "gworker"
+            (gw / "payload").mkdir(parents=True)
+            (gw / "boot").mkdir(parents=True)
+            (gw / "make-usb.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            (gw / "boot" / "gworker-bootstrap.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            (gw / "payload" / "gworker.conf.example").write_text(
+                self.paths.gworker_conf_example.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (gw / "payload" / "apps.txt").write_text("@antigravity | Antigravity\n", encoding="utf-8")
+
+            with mock.patch.dict("os.environ", {"APPDIR": str(fake_appdir), "HOME": str(fake_home)}):
+                p1 = discover_paths()
+                # Simulate user editing both gworker.conf and apps.txt
+                cfg = load_config(p1.gworker_conf)
+                cfg.HOSTNAME = "persisted-box"
+                cfg.TIMEZONE = "Europe/Berlin"
+                save_config(cfg, p1.gworker_conf, template=p1.gworker_conf_example)
+                p1.apps_txt.write_text("# custom\n@antigravity | Antigravity\n", encoding="utf-8")
+
+                # Re-launch AppImage -> must preserve both files
+                p2 = discover_paths()
+                reloaded = load_config(p2.gworker_conf)
+                self.assertEqual(reloaded.HOSTNAME, "persisted-box")
+                self.assertEqual(reloaded.TIMEZONE, "Europe/Berlin")
+                self.assertIn("# custom", p2.apps_txt.read_text(encoding="utf-8"))
+
     def test_config_roundtrip_preserves_comments(self) -> None:
         orig_cfg = load_config(self.paths.gworker_conf_example)
         self.assertEqual(orig_cfg.HOSTNAME, "gworker")

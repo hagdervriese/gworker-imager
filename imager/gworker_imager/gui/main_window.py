@@ -204,6 +204,7 @@ class ImagerMainWindow(QMainWindow):
         QTimer.singleShot(50, self._start_iso_verification)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self._autosave_draft()
         if self._iso_check_thread and self._iso_check_thread.isRunning():
             self._iso_check_thread.cancel_event.set()
             self._iso_check_thread.wait(1500)
@@ -665,6 +666,9 @@ class ImagerMainWindow(QMainWindow):
     # Navigation & Data Sync
     # ==========================================================================
     def _go_step(self, idx: int) -> None:
+        prev_idx = self.stack.currentIndex()
+        if prev_idx in (1, 2) and prev_idx != idx:
+            self._autosave_draft()
         self.stack.setCurrentIndex(idx)
         for i, btn in enumerate(self._step_buttons):
             btn.setChecked(i == idx)
@@ -875,6 +879,7 @@ class ImagerMainWindow(QMainWindow):
 
         self.cfg = load_config(conf_path)
         self._populate_fields_from_config()
+        self._autosave_draft()
         self._refresh_vm_page()
         self._refresh_setup_media_page()
         QMessageBox.information(self, "Loaded", f"Loaded settings from {conf_path}")
@@ -1254,6 +1259,15 @@ class ImagerMainWindow(QMainWindow):
             return " | ".join(f"{name}: {fname}" for name, fname, _url in items)
 
         self._start_worker(_task, lambda m: self.lbl_upstream_preview.setText(m), target="")
+
+    def _autosave_draft(self) -> None:
+        """Silently persist current form presets to disk so reopening restores user settings."""
+        try:
+            c = self._collect_fields_into_config()
+            save_config(c, self.paths.gworker_conf, template=self.paths.gworker_conf_example)
+            save_apps_manifest(self.paths.apps_txt, self.apps_enabled, self.custom_apps)
+        except OSError:
+            pass
 
     def _save_all_configs(self, quiet: bool = False) -> bool:
         c = self._collect_fields_into_config()

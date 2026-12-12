@@ -66,7 +66,8 @@ def discover_paths(override_root: Path | None = None) -> ImagerPaths:
 
     # When running from a read-only AppImage mount, stage a writable working copy
     # under ~/.cache/gworker-imager/workspace so gworker.conf edits & make-usb.sh work!
-    if appdir and str(repo_root).startswith(appdir):
+    appdir_resolved = str(Path(appdir).resolve()) if appdir else ""
+    if appdir_resolved and str(repo_root).startswith(appdir_resolved):
         cache_base = Path.home() / ".cache" / "gworker-imager"
         ws = cache_base / "workspace"
         ws.mkdir(parents=True, exist_ok=True)
@@ -85,14 +86,15 @@ def discover_paths(override_root: Path | None = None) -> ImagerPaths:
         src_payload = repo_root / "payload"
         dst_payload = ws / "payload"
         if src_payload.is_dir():
-            saved_conf = (
-                (dst_payload / "gworker.conf").read_text(encoding="utf-8")
-                if (dst_payload / "gworker.conf").is_file()
-                else None
-            )
+            # Preserve user-edited config & app selections across AppImage restarts/upgrades
+            preserved: dict[str, str] = {}
+            for fname in ("gworker.conf", "apps.txt"):
+                existing = dst_payload / fname
+                if existing.is_file():
+                    preserved[fname] = existing.read_text(encoding="utf-8")
             shutil.copytree(src_payload, dst_payload, dirs_exist_ok=True)
-            if saved_conf is not None:
-                (dst_payload / "gworker.conf").write_text(saved_conf, encoding="utf-8")
+            for fname, content in preserved.items():
+                (dst_payload / fname).write_text(content, encoding="utf-8")
         repo_root = ws
 
     # Auto-seed payload/gworker.conf from gworker.conf.example on fresh clones / AppImage runs

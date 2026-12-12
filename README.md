@@ -46,7 +46,7 @@ To build the standalone AppImage locally:
 
 ```bash
 ./imager/build-appimage.sh
-# Output: out/gworker-imager-<version>-x86_64.AppImage (+ gworker-imager-SHA256SUMS)
+# Output: out/gworker-imager-<version>-x86_64.AppImage (+ SHA256SUMS)
 ```
 
 ### Option 2: CLI Workflow (Without GUI)

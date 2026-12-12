@@ -125,6 +125,6 @@ OUT_APPIMAGE="${OUT_DIR}/gworker-imager-${VERSION}-x86_64.AppImage"
 echo "[INFO] Packing ${OUT_APPIMAGE}..."
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}" "$APPIMAGETOOL" --no-appstream "$APPDIR" "$OUT_APPIMAGE"
 
-(cd "$OUT_DIR" && sha256sum "$(basename "$OUT_APPIMAGE")" > "gworker-imager-SHA256SUMS")
+(cd "$OUT_DIR" && sha256sum "$(basename "$OUT_APPIMAGE")" > "SHA256SUMS")
 echo "[ OK ] Built standalone AppImage: ${OUT_APPIMAGE}"
-echo "       SHA-256: $(cat "${OUT_DIR}/gworker-imager-SHA256SUMS")"
+echo "       SHA-256: $(cat "${OUT_DIR}/SHA256SUMS")"
