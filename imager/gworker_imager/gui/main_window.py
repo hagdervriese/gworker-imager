@@ -54,6 +54,12 @@ from gworker_imager.core.iso import (
     ensure_official_arch_iso,
     resolve_upstream_app_urls,
 )
+from gworker_imager.core.packages_manifest import (
+    load_base_packages,
+    load_extra_packages,
+    sanitize_package_name,
+    save_extra_packages,
+)
 from gworker_imager.core.paths import ImagerPaths
 from gworker_imager.core.runner import (
     build_make_usb_cmd,
@@ -63,6 +69,7 @@ from gworker_imager.core.runner import (
     run_streaming_command,
 )
 from gworker_imager.core.usb import UsbDevice, find_mounted_gworker_conf, list_usb_devices
+from gworker_imager.gui.add_app_dialog import AddAppWizardDialog
 
 
 class _WorkerThread(QThread):
@@ -127,6 +134,7 @@ class ImagerMainWindow(QMainWindow):
         self.paths = paths
         self.cfg: GWorkerConfig = load_config(paths.gworker_conf)
         self.apps_enabled, self.custom_apps = load_apps_manifest(paths.apps_txt)
+        self.extra_packages: list[str] = load_extra_packages(paths.packages_txt)
         self.usb_devices: list[UsbDevice] = []
         self._worker: _WorkerThread | None = None
         self._busy: bool = False
@@ -465,19 +473,38 @@ class ImagerMainWindow(QMainWindow):
         port_form.addRow("", self.lbl_portainer_len)
         layout.addWidget(port_box)
 
-        # Portable Apps (apps.txt)
-        apps_box = QGroupBox("Portable Apps Installed via appima into ~/Apps (payload/apps.txt)")
+        # Portable Apps (apps.txt) & Guided App Discovery Wizard
+        apps_box = QGroupBox("Additional Apps (~/Apps via appima & Extra Official Arch Packages)")
         apps_lay = QVBoxLayout(apps_box)
+
+        wizard_row = QHBoxLayout()
+        wizard_hint = QLabel(
+            "Want to add your own apps (e.g. Thunderbird, Obsidian, LibreOffice, KeePassXC)?"
+        )
+        wizard_hint.setWordWrap(True)
+        self.btn_add_app_wizard = QPushButton("+ Add App Wizard…")
+        self.btn_add_app_wizard.setStyleSheet("font-weight: bold; padding: 5px 12px;")
+        self.btn_add_app_wizard.clicked.connect(self._open_add_app_wizard)
+        wizard_row.addWidget(wizard_hint, 1)
+        wizard_row.addWidget(self.btn_add_app_wizard)
+        apps_lay.addLayout(wizard_row)
+
         self._app_checks: dict[str, QCheckBox] = {}
         for spec in BUILTIN_APPS:
             chk = QCheckBox(f"{spec.display_name} — {spec.description}")
             self._app_checks[spec.key] = chk
             apps_lay.addWidget(chk)
 
-        apps_lay.addWidget(QLabel("Extra custom apps.txt entries (one per line: SOURCE | Name | Pattern):"))
+        apps_lay.addWidget(QLabel("Extra custom portable apps (payload/apps.txt — one per line: SOURCE | Name | Pattern):"))
         self.edit_custom_apps = QPlainTextEdit()
         self.edit_custom_apps.setMaximumHeight(75)
         apps_lay.addWidget(self.edit_custom_apps)
+
+        apps_lay.addWidget(QLabel("Extra official Arch packages (payload/packages.txt — one package name per line, core/extra only):"))
+        self.edit_extra_packages = QPlainTextEdit()
+        self.edit_extra_packages.setMaximumHeight(65)
+        self.edit_extra_packages.setPlaceholderText("e.g. thunderbird, libreoffice-fresh, keepassxc (or use + Add App Wizard…)")
+        apps_lay.addWidget(self.edit_extra_packages)
 
         sched_row = QHBoxLayout()
         sched_row.addWidget(QLabel("gworker-update schedule:"))
@@ -749,6 +776,7 @@ class ImagerMainWindow(QMainWindow):
         for key, chk in self._app_checks.items():
             chk.setChecked(self.apps_enabled.get(key, False))
         self.edit_custom_apps.setPlainText("\n".join(self.custom_apps))
+        self.edit_extra_packages.setPlainText("\n".join(self.extra_packages))
 
     def _collect_fields_into_config(self) -> GWorkerConfig:
         c = self.cfg
@@ -799,6 +827,12 @@ class ImagerMainWindow(QMainWindow):
             self.apps_enabled[key] = chk.isChecked()
         self.custom_apps = [
             ln.strip() for ln in self.edit_custom_apps.toPlainText().splitlines() if ln.strip()
+        ]
+        self.extra_packages = [
+            pkg
+            for ln in self.edit_extra_packages.toPlainText().splitlines()
+            for tok in ln.replace(",", " ").split()
+            if (pkg := sanitize_package_name(tok))
         ]
         return c
 
@@ -1053,6 +1087,9 @@ class ImagerMainWindow(QMainWindow):
             err_html = f"<p style='color:#e06c75;'><b>Fix before proceeding:</b><ul>{bullets}</ul></p>"
 
         enabled_app_names = [s.display_name for s in BUILTIN_APPS if self.apps_enabled.get(s.key)]
+        if self.custom_apps:
+            enabled_app_names.append(f"+{len(self.custom_apps)} custom")
+        extra_pkgs_txt = ", ".join(self.extra_packages) if self.extra_packages else "none"
         blender_desc = (
             f"yes ({'with MCP' if c.INSTALL_BLENDER_MCP == 'true' else 'no MCP'})"
             if c.INSTALL_BLENDER == "true"
@@ -1064,7 +1101,7 @@ class ImagerMainWindow(QMainWindow):
             f"<b>System:</b> {c.HOSTNAME} · user <code>{c.USERNAME}</code> · {c.LOCALE} (+{c.EXTRA_LOCALES}) · {c.KEYMAP} · {c.TIMEZONE}<br>"
             f"<b>Disk:</b> {c.TARGET_DISK} · / = {c.ROOT_SIZE_GB} GiB Btrfs · /home = {c.HOME_FS} · preserve /home = {c.PRESERVE_HOME}<br>"
             f"<b>Remote & LAN:</b> KRDP={c.ENABLE_HEADLESS_RDP} (port {c.RDP_PORT}) · ~/xchange={c.ENABLE_XCHANGE_SHARE} ({c.XCHANGE_SHARE_MODE}) · USB cache={c.USE_USB_CACHE}<br>"
-            f"<b>Optional Stack:</b> Blender={blender_desc} · Ollama={c.INSTALL_LOCAL_LLM}<br>"
+            f"<b>Optional Stack:</b> Blender={blender_desc} · Ollama={c.INSTALL_LOCAL_LLM} · Extra Arch pkgs={extra_pkgs_txt}<br>"
             f"<b>Apps in ~/Apps:</b> {', '.join(enabled_app_names) or 'none'}"
             f"{err_html}"
         )
@@ -1260,12 +1297,47 @@ class ImagerMainWindow(QMainWindow):
 
         self._start_worker(_task, lambda m: self.lbl_upstream_preview.setText(m), target="")
 
+    def _open_add_app_wizard(self) -> None:
+        dlg = AddAppWizardDialog(self)
+        if dlg.exec() != AddAppWizardDialog.DialogCode.Accepted:
+            return
+        entry = dlg.chosen_entry.strip()
+        if not entry:
+            return
+
+        if dlg.chosen_manifest == "packages.txt":
+            pkg = sanitize_package_name(entry)
+            if not pkg:
+                return
+            base_pkgs = load_base_packages(self.paths.packages_txt)
+            if pkg in base_pkgs:
+                QMessageBox.information(
+                    self,
+                    "Already Included",
+                    f"Official Arch package '{pkg}' is already part of gWorker's base packages.txt.",
+                )
+                return
+            self._collect_fields_into_config()
+            if pkg not in self.extra_packages:
+                self.extra_packages.append(pkg)
+                self.edit_extra_packages.setPlainText("\n".join(self.extra_packages))
+                self._autosave_draft()
+        else:
+            self._collect_fields_into_config()
+            existing_sources = {ln.split("|", 1)[0].strip().lower() for ln in self.custom_apps}
+            new_source = entry.split("|", 1)[0].strip().lower()
+            if new_source not in existing_sources:
+                self.custom_apps.append(entry)
+                self.edit_custom_apps.setPlainText("\n".join(self.custom_apps))
+                self._autosave_draft()
+
     def _autosave_draft(self) -> None:
         """Silently persist current form presets to disk so reopening restores user settings."""
         try:
             c = self._collect_fields_into_config()
             save_config(c, self.paths.gworker_conf, template=self.paths.gworker_conf_example)
             save_apps_manifest(self.paths.apps_txt, self.apps_enabled, self.custom_apps)
+            save_extra_packages(self.paths.packages_txt, self.extra_packages)
         except OSError:
             pass
 
@@ -1277,11 +1349,12 @@ class ImagerMainWindow(QMainWindow):
             return False
         save_config(c, self.paths.gworker_conf, template=self.paths.gworker_conf_example)
         save_apps_manifest(self.paths.apps_txt, self.apps_enabled, self.custom_apps)
+        save_extra_packages(self.paths.packages_txt, self.extra_packages)
         if not quiet:
             QMessageBox.information(
                 self,
                 "Saved",
-                f"Saved:\n• {self.paths.gworker_conf}\n• {self.paths.apps_txt}",
+                f"Saved:\n• {self.paths.gworker_conf}\n• {self.paths.apps_txt}\n• {self.paths.packages_txt}",
             )
         return True
 

@@ -10,6 +10,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from gworker_imager.core.app_discovery import (
+    _parse_agy_json_output,
+    _pick_release_assets,
+    discover_app_sources,
+)
 from gworker_imager.core.apps_manifest import load_apps_manifest, save_apps_manifest
 from gworker_imager.core.config import (
     GWorkerConfig,
@@ -21,6 +26,12 @@ from gworker_imager.core.config import (
     validate_config,
 )
 from gworker_imager.core.iso import check_official_iso_status
+from gworker_imager.core.packages_manifest import (
+    EXTRA_SECTION_HEADER,
+    load_base_packages,
+    load_extra_packages,
+    save_extra_packages,
+)
 from gworker_imager.core.paths import discover_paths
 from gworker_imager.core.runner import build_make_usb_cmd, build_vm_cmd, inspect_vm_image_cache
 from gworker_imager.core.usb import parse_lsblk_usb_devices
@@ -65,22 +76,29 @@ class TestCore(unittest.TestCase):
                 encoding="utf-8",
             )
             (gw / "payload" / "apps.txt").write_text("@antigravity | Antigravity\n", encoding="utf-8")
+            (gw / "payload" / "packages.txt").write_text("base\nfirefox\n", encoding="utf-8")
 
             with mock.patch.dict("os.environ", {"APPDIR": str(fake_appdir), "HOME": str(fake_home)}):
                 p1 = discover_paths()
-                # Simulate user editing both gworker.conf and apps.txt
+                # Simulate user editing gworker.conf, apps.txt, and extra packages.txt
                 cfg = load_config(p1.gworker_conf)
                 cfg.HOSTNAME = "persisted-box"
                 cfg.TIMEZONE = "Europe/Berlin"
                 save_config(cfg, p1.gworker_conf, template=p1.gworker_conf_example)
                 p1.apps_txt.write_text("# custom\n@antigravity | Antigravity\n", encoding="utf-8")
+                save_extra_packages(p1.packages_txt, ["thunderbird", "keepassxc"])
 
-                # Re-launch AppImage -> must preserve both files
+                # Simulate an AppImage upgrade adding a new base package 'vlc'
+                (gw / "payload" / "packages.txt").write_text("base\nfirefox\nvlc\n", encoding="utf-8")
+
+                # Re-launch AppImage -> must preserve conf, apps.txt, and merge extra packages
                 p2 = discover_paths()
                 reloaded = load_config(p2.gworker_conf)
                 self.assertEqual(reloaded.HOSTNAME, "persisted-box")
                 self.assertEqual(reloaded.TIMEZONE, "Europe/Berlin")
                 self.assertIn("# custom", p2.apps_txt.read_text(encoding="utf-8"))
+                self.assertIn("vlc", load_base_packages(p2.packages_txt))
+                self.assertEqual(load_extra_packages(p2.packages_txt), ["thunderbird", "keepassxc"])
 
     def test_config_roundtrip_preserves_comments(self) -> None:
         orig_cfg = load_config(self.paths.gworker_conf_example)
@@ -262,6 +280,67 @@ class TestCore(unittest.TestCase):
             self.assertTrue(empty.has_cache_partition)
             self.assertFalse(empty.has_cached_data)
             self.assertEqual(empty.cached_items, 0)
+
+    def test_packages_manifest_extra_section(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pkg_file = Path(td) / "packages.txt"
+            pkg_file.write_text("# Base\nbase\nfirefox\n", encoding="utf-8")
+            self.assertEqual(load_extra_packages(pkg_file), [])
+            save_extra_packages(pkg_file, ["thunderbird", "firefox", "keepassxc", "thunderbird", "bad pkg!"])
+            # Base package 'firefox' and invalid name are skipped, duplicates removed
+            self.assertEqual(load_extra_packages(pkg_file), ["thunderbird", "keepassxc"])
+            raw = pkg_file.read_text(encoding="utf-8")
+            self.assertIn(EXTRA_SECTION_HEADER, raw)
+            self.assertIn("base\nfirefox", raw)
+
+            # Clearing extras removes the Imager section cleanly
+            save_extra_packages(pkg_file, [])
+            self.assertEqual(load_extra_packages(pkg_file), [])
+            self.assertNotIn(EXTRA_SECTION_HEADER, pkg_file.read_text(encoding="utf-8"))
+
+    def test_app_discovery_helpers_and_ranking(self) -> None:
+        # 1. Asset picker strictly filters out .deb/.rpm/arm64/win and picks Linux x86_64
+        assets = [
+            {"name": "MyApp-1.0-arm64.AppImage"},
+            {"name": "MyApp-1.0-x86_64.deb"},
+            {"name": "MyApp-1.0-linux-x86_64.tar.gz"},
+            {"name": "MyApp-1.0-x86_64.AppImage"},
+            {"name": "MyApp-1.0-win64.exe"},
+        ]
+        direct_pick, appimage_pick = _pick_release_assets(assets)
+        self.assertIsNotNone(direct_pick)
+        self.assertEqual(direct_pick[0], "MyApp-1.0-linux-x86_64.tar.gz")
+        self.assertIsNotNone(appimage_pick)
+        self.assertEqual(appimage_pick[0], "MyApp-1.0-x86_64.AppImage")
+
+        # 2. agy JSON unwrapping handles both direct JSON and envelope JSON
+        direct_json = json.dumps({"candidates": [{"source_kind": "arch", "name": "GIMP", "arch_package": "gimp", "reason": "ok"}]})
+        self.assertIsNotNone(_parse_agy_json_output(direct_json))
+        envelope = json.dumps({"result": direct_json})
+        self.assertEqual(_parse_agy_json_output(envelope)["candidates"][0]["arch_package"], "gimp")
+
+        # 3. Priority ranking: Direct (1) before Official Arch (2) before AppImage (3)
+        with mock.patch("gworker_imager.core.app_discovery.inspect_github_repo_release", return_value=[]), \
+             mock.patch("gworker_imager.core.app_discovery.search_github_releases", return_value=([], "")), \
+             mock.patch("gworker_imager.core.app_discovery.search_arch_official") as m_arch:
+            from gworker_imager.core.app_discovery import AppCandidate
+            m_arch.return_value = [
+                AppCandidate(
+                    source_kind="arch",
+                    title="thunderbird (Arch extra)",
+                    target_manifest="packages.txt",
+                    install_entry="thunderbird",
+                    version="162.0-1",
+                    verified=True,
+                    exact_match=True,
+                )
+            ]
+            res = discover_app_sources("thunderbird", use_agy=False)
+            self.assertGreaterEqual(len(res.candidates), 2)
+            self.assertEqual(res.candidates[0].source_kind, "direct")
+            self.assertEqual(res.candidates[0].target_manifest, "apps.txt")
+            self.assertEqual(res.candidates[1].source_kind, "arch")
+            self.assertEqual(res.candidates[1].target_manifest, "packages.txt")
 
     def test_check_official_iso_status(self) -> None:
         with tempfile.TemporaryDirectory() as td:

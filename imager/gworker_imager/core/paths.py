@@ -7,6 +7,8 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from gworker_imager.core.packages_manifest import load_extra_packages, save_extra_packages
+
 
 @dataclass(frozen=True)
 class ImagerPaths:
@@ -86,15 +88,18 @@ def discover_paths(override_root: Path | None = None) -> ImagerPaths:
         src_payload = repo_root / "payload"
         dst_payload = ws / "payload"
         if src_payload.is_dir():
-            # Preserve user-edited config & app selections across AppImage restarts/upgrades
+            # Preserve user-edited config, apps.txt, and extra packages.txt entries across AppImage restarts
             preserved: dict[str, str] = {}
             for fname in ("gworker.conf", "apps.txt"):
                 existing = dst_payload / fname
                 if existing.is_file():
                     preserved[fname] = existing.read_text(encoding="utf-8")
+            saved_extra_pkgs = load_extra_packages(dst_payload / "packages.txt")
             shutil.copytree(src_payload, dst_payload, dirs_exist_ok=True)
             for fname, content in preserved.items():
                 (dst_payload / fname).write_text(content, encoding="utf-8")
+            if saved_extra_pkgs:
+                save_extra_packages(dst_payload / "packages.txt", saved_extra_pkgs)
         repo_root = ws
 
     # Auto-seed payload/gworker.conf from gworker.conf.example on fresh clones / AppImage runs

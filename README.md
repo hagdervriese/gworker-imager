@@ -19,7 +19,7 @@ See [CONCEPT.md](CONCEPT.md) for the deeper design specification.
 - **Guided 5-Step `gWorker Imager` (Qt 6 + Standalone AppImage):**
   1. **Boot Stick OS** — Auto-verifies local Arch ISO against official `sha256sums.txt` on startup (greys out download when already current) + optional **Load Config from Stick…**.
   2. **Presets New OS** — Identity, SHA-512 password hashing, SSH key import, disk/persistence, Wi-Fi, headless KRDP, and `~/xchange` LAN share.
-  3. **Additional Apps** — KDE Breeze theme/layout, GPU profile, optional Arch stack (Docker, Portainer CE auto-init, Android/KVM, Ollama, **Blender + community MCP for Blender**), and `apps.txt`.
+  3. **Additional Apps** — KDE Breeze theme/layout, GPU profile, optional Arch stack (Docker, Portainer CE auto-init, Android/KVM, Ollama, **Blender + community MCP for Blender**), `apps.txt`, extra official Arch packages, and a built-in **Add App Wizard** (ranks verified sources: *1. Direct Distributor → 2. Official Arch `core`/`extra` (no AUR) → 3. AppImage*, with optional `agy` AI research and zero Snap/Flatpak).
   4. **VM Testing** — Self-contained local QEMU/KVM UEFI preview (`out/gworker-usb.img` with `GWORK_CACHE`).
   5. **Setup Media** — Removable USB picker (internal OS disks hidden), full 3-partition write vs. 2-second payload-only update, and automatic **VM-to-USB `GWORK_CACHE` pre-filling** so testing once in a VM speeds up your real-hardware install.
 - **Single-Prompt Unattended Bare-Metal Install:** Automatically loads your configured `KEYMAP` & `LOCALE` into the live console before prompting → review summary → **one wipe confirmation** → 100% hands-off install.
