@@ -447,6 +447,8 @@ class ImagerMainWindow(QMainWindow):
         self.chk_blender = QCheckBox("Blender 3D Suite (official Arch)")
         self.chk_blender_mcp = QCheckBox("Blender MCP Server (Antigravity)")
         self.chk_blender.toggled.connect(self.chk_blender_mcp.setEnabled)
+        self.chk_docker.toggled.connect(self._sync_docker_portainer_controls)
+        self.chk_portainer.toggled.connect(self._sync_docker_portainer_controls)
 
         checks = [
             self.chk_chrome, self.chk_gemini_app, self.chk_portainer_app,
@@ -459,8 +461,8 @@ class ImagerMainWindow(QMainWindow):
         layout.addWidget(stack_box)
 
         # Portainer Pre-Init Credentials
-        port_box = QGroupBox("Portainer CE Auto-Initialization (Optional — Avoids 5-Min Timeout)")
-        port_form = QFormLayout(port_box)
+        self.port_box = QGroupBox("Portainer CE Auto-Initialization (Optional — Avoids 5-Min Timeout)")
+        port_form = QFormLayout(self.port_box)
         self.edit_portainer_user = QLineEdit()
         self.edit_portainer_user.setPlaceholderText("Defaults to USERNAME if blank")
         self.edit_portainer_pass = QLineEdit()
@@ -471,7 +473,7 @@ class ImagerMainWindow(QMainWindow):
         port_form.addRow("Portainer Admin User:", self.edit_portainer_user)
         port_form.addRow("Portainer Password:", self.edit_portainer_pass)
         port_form.addRow("", self.lbl_portainer_len)
-        layout.addWidget(port_box)
+        layout.addWidget(self.port_box)
 
         # Portable Apps (apps.txt) & Guided App Discovery Wizard
         apps_box = QGroupBox("Additional Apps (~/Apps via appima & Extra Official Arch Packages)")
@@ -766,6 +768,7 @@ class ImagerMainWindow(QMainWindow):
         self.chk_blender.setChecked(c.INSTALL_BLENDER == "true")
         self.chk_blender_mcp.setChecked(c.INSTALL_BLENDER_MCP == "true")
         self.chk_blender_mcp.setEnabled(self.chk_blender.isChecked())
+        self._sync_docker_portainer_controls()
 
         self.edit_portainer_user.setText(c.PORTAINER_USER)
         self.edit_portainer_pass.setText(c.PORTAINER_PASSWORD)
@@ -1064,6 +1067,18 @@ class ImagerMainWindow(QMainWindow):
         name, content = keys[0]
         self.edit_ssh_key.setText(content)
         QMessageBox.information(self, "Imported", f"Imported public key from ~/.ssh/{name}")
+
+    def _sync_docker_portainer_controls(self) -> None:
+        docker_on = self.chk_docker.isChecked()
+        if not docker_on:
+            self.chk_portainer.setChecked(False)
+            self.chk_portainer_app.setChecked(False)
+        self.chk_portainer.setEnabled(docker_on)
+        portainer_on = docker_on and self.chk_portainer.isChecked()
+        if not portainer_on:
+            self.chk_portainer_app.setChecked(False)
+        self.chk_portainer_app.setEnabled(portainer_on)
+        self.port_box.setEnabled(portainer_on)
 
     def _update_portainer_hint(self) -> None:
         pw = self.edit_portainer_pass.text()

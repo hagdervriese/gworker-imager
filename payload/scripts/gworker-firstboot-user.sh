@@ -388,14 +388,29 @@ if [[ -n "$APPIMA_BIN" && -x "$APPIMA_BIN" ]]; then
         rm -rf /var/lib/gworker/cached-apps/* 2>/dev/null || true
     fi
 
-    # Enable gWorker Janitor's quiet zero-token background watcher if installed
-    if [[ "${GWORKER_JANITOR_WATCHER_INTERVAL:-weekly}" == "daily" || "${GWORKER_JANITOR_WATCHER_INTERVAL:-weekly}" == "weekly" ]]; then
-        JANITOR_BIN="$(find "${HOME}/Apps" -maxdepth 2 -type f -iname '*janitor*.AppImage' 2>/dev/null | head -n1 || true)"
-        if [[ -n "$JANITOR_BIN" && -x "$JANITOR_BIN" ]]; then
+    # Enable gWorker Janitor's background watcher & one-shot Boot #2 welcome launch if installed
+    JANITOR_BIN="$(find "${HOME}/Apps" -maxdepth 2 -type f -iname '*janitor*.AppImage' 2>/dev/null | head -n1 || true)"
+    if [[ -n "$JANITOR_BIN" && -x "$JANITOR_BIN" ]]; then
+        if [[ "${GWORKER_JANITOR_WATCHER_INTERVAL:-weekly}" == "daily" || "${GWORKER_JANITOR_WATCHER_INTERVAL:-weekly}" == "weekly" ]]; then
             echo "[$(date -Is)] Enabling gWorker Janitor background watcher (${GWORKER_JANITOR_WATCHER_INTERVAL})..."
             "$JANITOR_BIN" service enable "${GWORKER_JANITOR_WATCHER_INTERVAL}" \
                 || echo "[$(date -Is)] WARNING: Could not enable gworker-janitor watcher timer."
         fi
+
+        # Schedule a one-shot launch of gWorker Janitor after the final reboot (Boot #2)
+        # so new users immediately see their system health dashboard; self-deletes on run.
+        mkdir -p "${HOME}/.config/autostart"
+        cat > "${HOME}/.config/autostart/gworker-janitor-welcome.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=gWorker Janitor Welcome
+Comment=One-shot launch of gWorker Janitor after initial install reboot
+Exec=/bin/sh -c 'sleep 3; rm -f "\$HOME/.config/autostart/gworker-janitor-welcome.desktop"; exec "${JANITOR_BIN}"'
+OnlyShowIn=KDE;
+X-KDE-Autostart-Phase=2
+NoDisplay=true
+EOF
+        echo "[$(date -Is)] Scheduled one-shot gWorker Janitor welcome launch for next boot."
     fi
 fi
 
