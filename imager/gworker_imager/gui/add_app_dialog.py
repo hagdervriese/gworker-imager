@@ -57,12 +57,22 @@ class _DiscoveryThread(QThread):
 class AddAppWizardDialog(QDialog):
     """Interactive dialog to search and check one or more verified Linux app sources."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        base_packages: set[str] | None = None,
+        extra_packages: set[str] | None = None,
+        enabled_app_sources: set[str] | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Add App Wizard — gWorker Imager")
         self.resize(740, 540)
         self.setMinimumSize(620, 460)
 
+        self._base_packages: set[str] = {p.lower() for p in (base_packages or set())}
+        self._extra_packages: set[str] = {p.lower() for p in (extra_packages or set())}
+        self._enabled_app_sources: set[str] = {s.lower() for s in (enabled_app_sources or set())}
         self._thread: _DiscoveryThread | None = None
         self._updating_preview: bool = False
         self.chosen_entries: list[tuple[str, str]] = []
@@ -203,38 +213,75 @@ class AddAppWizardDialog(QDialog):
             )
             return
 
+        first_selectable_row: int | None = None
+        already_count = 0
         for idx, cand in enumerate(result.candidates):
             ver_part = f"  v{cand.version}" if cand.version else ""
             via_part = "  [agy AI]" if cand.via_agy else ""
             dest_label = "packages.txt (pacman)" if cand.target_manifest == "packages.txt" else "apps.txt (appima)"
-            text = (
-                f"[{cand.badge}]  {cand.title}{ver_part}{via_part}\n"
-                f"    → {dest_label}: {cand.install_entry}\n"
-                f"    {cand.description}"
-            )
-            item = QListWidgetItem(text)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            # Pre-check the #1 recommended source; user can check additional plugins/apps too
-            item.setCheckState(Qt.CheckState.Checked if idx == 0 else Qt.CheckState.Unchecked)
-            item.setData(Qt.ItemDataRole.UserRole, cand)
+            included_reason = self._already_included_reason(cand)
+
+            if included_reason:
+                already_count += 1
+                text = (
+                    f"✓ [{included_reason}]  {cand.title}{ver_part}\n"
+                    f"    {cand.description}"
+                )
+                item = QListWidgetItem(text)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled & ~Qt.ItemFlag.ItemIsUserCheckable)
+                item.setData(Qt.ItemDataRole.UserRole, cand)
+            else:
+                text = (
+                    f"[{cand.badge}]  {cand.title}{ver_part}{via_part}\n"
+                    f"    → {dest_label}: {cand.install_entry}\n"
+                    f"    {cand.description}"
+                )
+                item = QListWidgetItem(text)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                if first_selectable_row is None:
+                    first_selectable_row = idx
+                    item.setCheckState(Qt.CheckState.Checked)
+                else:
+                    item.setCheckState(Qt.CheckState.Unchecked)
+                item.setData(Qt.ItemDataRole.UserRole, cand)
             self.list_results.addItem(item)
 
-        self.list_results.setCurrentRow(0)
+        self.list_results.setCurrentRow(first_selectable_row if first_selectable_row is not None else 0)
         self.list_results.blockSignals(False)
         self._refresh_selection_summary()
 
-        status_parts = [
-            f"Found {len(result.candidates)} verified option(s) for '{result.query}' — check any items you want to add."
-        ]
+        if first_selectable_row is None and already_count > 0:
+            status_parts = [f"'{result.query}' is already included in your gWorker configuration!"]
+        else:
+            status_parts = [
+                f"Found {len(result.candidates)} option(s) for '{result.query}'"
+                + (f" ({already_count} already included)" if already_count else "")
+                + " — check any items you want to add."
+            ]
         if result.notes:
             status_parts.append(" · ".join(result.notes))
         self.lbl_status.setText("  ".join(status_parts))
+
+    def _already_included_reason(self, cand: AppCandidate) -> str:
+        if cand.target_manifest == "packages.txt":
+            pkg = cand.install_entry.strip().lower()
+            if pkg in self._base_packages:
+                return "Already included in gWorker base"
+            if pkg in self._extra_packages:
+                return "Already in your Extra Arch packages"
+        else:
+            src = cand.install_entry.split("|", 1)[0].strip().lower()
+            if src in self._enabled_app_sources:
+                return "Already in your apps.txt"
+        return ""
 
     def _on_search_failed(self, err: str) -> None:
         self._set_searching(False)
         self.lbl_status.setText(f"Search failed: {err}")
 
     def _toggle_item_check(self, item: QListWidgetItem) -> None:
+        if not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+            return
         new_state = (
             Qt.CheckState.Unchecked
             if item.checkState() == Qt.CheckState.Checked
@@ -246,7 +293,7 @@ class AddAppWizardDialog(QDialog):
         checked: list[AppCandidate] = []
         for i in range(self.list_results.count()):
             item = self.list_results.item(i)
-            if item.checkState() == Qt.CheckState.Checked:
+            if (item.flags() & Qt.ItemFlag.ItemIsUserCheckable) and item.checkState() == Qt.CheckState.Checked:
                 cand = item.data(Qt.ItemDataRole.UserRole)
                 if isinstance(cand, AppCandidate):
                     checked.append(cand)

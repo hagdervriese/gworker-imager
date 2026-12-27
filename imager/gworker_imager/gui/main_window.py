@@ -1298,15 +1298,34 @@ class ImagerMainWindow(QMainWindow):
         self._start_worker(_task, lambda m: self.lbl_upstream_preview.setText(m), target="")
 
     def _open_add_app_wizard(self) -> None:
-        dlg = AddAppWizardDialog(self)
+        self._collect_fields_into_config()
+        base_pkgs = load_base_packages(self.paths.packages_txt)
+        # Also include optional Arch packages toggled on Step 3 (Docker, Blender, Ollama, Android deps)
+        effective_base = set(base_pkgs)
+        if self.chk_docker.isChecked():
+            effective_base.update({"docker", "docker-compose", "docker-buildx"})
+        if self.chk_blender.isChecked():
+            effective_base.update({"blender", "libdecor"})
+        if self.chk_ollama.isChecked():
+            effective_base.update({"ollama", "ollama-vulkan", "ollama-cuda"})
+        if self.chk_android_deps.isChecked():
+            effective_base.update({"jdk21-openjdk", "android-tools", "qemu-desktop", "libvirt"})
+
+        enabled_app_sources = {k.lower() for k, on in self.apps_enabled.items() if on}
+        enabled_app_sources.update(ln.split("|", 1)[0].strip().lower() for ln in self.custom_apps)
+
+        dlg = AddAppWizardDialog(
+            self,
+            base_packages=effective_base,
+            extra_packages=set(self.extra_packages),
+            enabled_app_sources=enabled_app_sources,
+        )
         if dlg.exec() != AddAppWizardDialog.DialogCode.Accepted:
             return
         entries = dlg.chosen_entries or ([(dlg.chosen_manifest, dlg.chosen_entry)] if dlg.chosen_entry else [])
         if not entries:
             return
 
-        self._collect_fields_into_config()
-        base_pkgs = load_base_packages(self.paths.packages_txt)
         existing_app_sources = {ln.split("|", 1)[0].strip().lower() for ln in self.custom_apps}
         already_in_base: list[str] = []
         changed = False
