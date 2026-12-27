@@ -1301,35 +1301,48 @@ class ImagerMainWindow(QMainWindow):
         dlg = AddAppWizardDialog(self)
         if dlg.exec() != AddAppWizardDialog.DialogCode.Accepted:
             return
-        entry = dlg.chosen_entry.strip()
-        if not entry:
+        entries = dlg.chosen_entries or ([(dlg.chosen_manifest, dlg.chosen_entry)] if dlg.chosen_entry else [])
+        if not entries:
             return
 
-        if dlg.chosen_manifest == "packages.txt":
-            pkg = sanitize_package_name(entry)
-            if not pkg:
-                return
-            base_pkgs = load_base_packages(self.paths.packages_txt)
-            if pkg in base_pkgs:
-                QMessageBox.information(
-                    self,
-                    "Already Included",
-                    f"Official Arch package '{pkg}' is already part of gWorker's base packages.txt.",
-                )
-                return
-            self._collect_fields_into_config()
-            if pkg not in self.extra_packages:
-                self.extra_packages.append(pkg)
-                self.edit_extra_packages.setPlainText("\n".join(self.extra_packages))
-                self._autosave_draft()
-        else:
-            self._collect_fields_into_config()
-            existing_sources = {ln.split("|", 1)[0].strip().lower() for ln in self.custom_apps}
-            new_source = entry.split("|", 1)[0].strip().lower()
-            if new_source not in existing_sources:
-                self.custom_apps.append(entry)
-                self.edit_custom_apps.setPlainText("\n".join(self.custom_apps))
-                self._autosave_draft()
+        self._collect_fields_into_config()
+        base_pkgs = load_base_packages(self.paths.packages_txt)
+        existing_app_sources = {ln.split("|", 1)[0].strip().lower() for ln in self.custom_apps}
+        already_in_base: list[str] = []
+        changed = False
+
+        for manifest, raw_entry in entries:
+            entry = raw_entry.strip()
+            if not entry:
+                continue
+            if manifest == "packages.txt":
+                pkg = sanitize_package_name(entry)
+                if not pkg:
+                    continue
+                if pkg in base_pkgs:
+                    already_in_base.append(pkg)
+                    continue
+                if pkg not in self.extra_packages:
+                    self.extra_packages.append(pkg)
+                    changed = True
+            else:
+                new_source = entry.split("|", 1)[0].strip().lower()
+                if new_source not in existing_app_sources:
+                    self.custom_apps.append(entry)
+                    existing_app_sources.add(new_source)
+                    changed = True
+
+        if changed:
+            self.edit_extra_packages.setPlainText("\n".join(self.extra_packages))
+            self.edit_custom_apps.setPlainText("\n".join(self.custom_apps))
+            self._autosave_draft()
+
+        if already_in_base:
+            QMessageBox.information(
+                self,
+                "Already Included",
+                f"Already part of gWorker's base packages.txt: {', '.join(already_in_base)}",
+            )
 
     def _autosave_draft(self) -> None:
         """Silently persist current form presets to disk so reopening restores user settings."""

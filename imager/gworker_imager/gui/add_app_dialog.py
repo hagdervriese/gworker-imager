@@ -55,16 +55,17 @@ class _DiscoveryThread(QThread):
 
 
 class AddAppWizardDialog(QDialog):
-    """Interactive dialog to search and pick verified Linux app sources in priority order."""
+    """Interactive dialog to search and check one or more verified Linux app sources."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Add App Wizard — gWorker Imager")
-        self.resize(720, 520)
-        self.setMinimumSize(600, 440)
+        self.resize(740, 540)
+        self.setMinimumSize(620, 460)
 
         self._thread: _DiscoveryThread | None = None
-        self._selected_candidate: AppCandidate | None = None
+        self._updating_preview: bool = False
+        self.chosen_entries: list[tuple[str, str]] = []
         self.chosen_manifest: str = ""
         self.chosen_entry: str = ""
 
@@ -74,7 +75,7 @@ class AddAppWizardDialog(QDialog):
         intro = QLabel(
             "Enter an app name to find verified Linux x86_64 sources ranked by your preferences:<br>"
             "<b>1. Direct Distributor</b> → <b>2. Official Arch Repo (no AUR)</b> → <b>3. AppImage</b> "
-            "(Snap &amp; Flatpak excluded)."
+            "(Snap &amp; Flatpak excluded). Check one or multiple items (e.g. an app + its plugins) to add them in one go."
         )
         intro.setWordWrap(True)
         intro.setTextFormat(Qt.TextFormat.RichText)
@@ -83,7 +84,7 @@ class AddAppWizardDialog(QDialog):
         # Search input row
         search_row = QHBoxLayout()
         self.edit_query = QLineEdit()
-        self.edit_query.setPlaceholderText("e.g. Thunderbird, LibreOffice, Obsidian, KeePassXC, GIMP, Signal…")
+        self.edit_query.setPlaceholderText("e.g. GIMP, Thunderbird, LibreOffice, Obsidian, KeePassXC, Signal…")
         self.edit_query.returnPressed.connect(self._start_search)
         self.btn_search = QPushButton("Find Sources")
         self.btn_search.setStyleSheet("font-weight: bold; padding: 5px 14px;")
@@ -117,22 +118,23 @@ class AddAppWizardDialog(QDialog):
         self.lbl_status.setWordWrap(True)
         layout.addWidget(self.lbl_status)
 
-        # Ranked candidate list
+        # Checkable ranked candidate list
         self.list_results = QListWidget()
         self.list_results.setWordWrap(True)
         self.list_results.setSpacing(4)
-        self.list_results.currentItemChanged.connect(self._on_selection_changed)
-        self.list_results.itemDoubleClicked.connect(lambda _item: self._accept_selected())
+        self.list_results.itemChanged.connect(lambda _item: self._refresh_selection_summary())
+        self.list_results.itemDoubleClicked.connect(self._toggle_item_check)
         layout.addWidget(self.list_results, 1)
 
-        # Selected entry preview
-        self.lbl_target_manifest = QLabel("Target: —")
+        # Selection summary & single-entry override preview
+        self.lbl_target_manifest = QLabel("Selected: —")
+        self.lbl_target_manifest.setWordWrap(True)
         self.lbl_target_manifest.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(self.lbl_target_manifest)
 
         self.edit_entry = QLineEdit()
-        self.edit_entry.setPlaceholderText("Selected install entry will appear here…")
-        self.edit_entry.textChanged.connect(self._update_add_button)
+        self.edit_entry.setPlaceholderText("Checked entry preview (editable when 1 item is checked)…")
+        self.edit_entry.textChanged.connect(self._on_entry_edited)
         layout.addWidget(self.edit_entry)
 
         # Bottom action buttons
@@ -176,10 +178,7 @@ class AddAppWizardDialog(QDialog):
 
         self._cancel_active_search()
         self.list_results.clear()
-        self._selected_candidate = None
-        self.edit_entry.clear()
-        self.lbl_target_manifest.setText("Target: —")
-        self._update_add_button()
+        self._refresh_selection_summary()
         self._set_searching(True)
         self.lbl_status.setText(f"Searching sources for '{query}'…")
 
@@ -192,16 +191,19 @@ class AddAppWizardDialog(QDialog):
 
     def _on_search_done(self, result: DiscoveryResult) -> None:
         self._set_searching(False)
+        self.list_results.blockSignals(True)
         self.list_results.clear()
 
         if not result.candidates:
+            self.list_results.blockSignals(False)
+            self._refresh_selection_summary()
             note_txt = (" " + " | ".join(result.notes)) if result.notes else ""
             self.lbl_status.setText(
                 f"No verified Direct, Official Arch, or AppImage sources found for '{result.query}'.{note_txt}"
             )
             return
 
-        for cand in result.candidates:
+        for idx, cand in enumerate(result.candidates):
             ver_part = f"  v{cand.version}" if cand.version else ""
             via_part = "  [agy AI]" if cand.via_agy else ""
             dest_label = "packages.txt (pacman)" if cand.target_manifest == "packages.txt" else "apps.txt (appima)"
@@ -211,11 +213,19 @@ class AddAppWizardDialog(QDialog):
                 f"    {cand.description}"
             )
             item = QListWidgetItem(text)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            # Pre-check the #1 recommended source; user can check additional plugins/apps too
+            item.setCheckState(Qt.CheckState.Checked if idx == 0 else Qt.CheckState.Unchecked)
             item.setData(Qt.ItemDataRole.UserRole, cand)
             self.list_results.addItem(item)
 
         self.list_results.setCurrentRow(0)
-        status_parts = [f"Found {len(result.candidates)} verified option(s) for '{result.query}'."]
+        self.list_results.blockSignals(False)
+        self._refresh_selection_summary()
+
+        status_parts = [
+            f"Found {len(result.candidates)} verified option(s) for '{result.query}' — check any items you want to add."
+        ]
         if result.notes:
             status_parts.append(" · ".join(result.notes))
         self.lbl_status.setText("  ".join(status_parts))
@@ -224,37 +234,84 @@ class AddAppWizardDialog(QDialog):
         self._set_searching(False)
         self.lbl_status.setText(f"Search failed: {err}")
 
-    def _on_selection_changed(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
-        if current is None:
-            self._selected_candidate = None
-            self.lbl_target_manifest.setText("Target: —")
-            self.edit_entry.clear()
-            self._update_add_button()
-            return
-        cand = current.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(cand, AppCandidate):
-            return
-        self._selected_candidate = cand
-        if cand.target_manifest == "packages.txt":
-            self.lbl_target_manifest.setText(
-                "Target: <b>payload/packages.txt</b> (Official Arch repo — installed via pacstrap &amp; updated by gworker-update)"
-            )
-        else:
-            self.lbl_target_manifest.setText(
-                "Target: <b>payload/apps.txt</b> (Portable app — installed into ~/Apps &amp; managed by appima)"
-            )
-        self.edit_entry.setText(cand.install_entry)
-        self._update_add_button()
+    def _toggle_item_check(self, item: QListWidgetItem) -> None:
+        new_state = (
+            Qt.CheckState.Unchecked
+            if item.checkState() == Qt.CheckState.Checked
+            else Qt.CheckState.Checked
+        )
+        item.setCheckState(new_state)
 
-    def _update_add_button(self) -> None:
-        self.btn_add.setEnabled(self._selected_candidate is not None and bool(self.edit_entry.text().strip()))
+    def _checked_candidates(self) -> list[AppCandidate]:
+        checked: list[AppCandidate] = []
+        for i in range(self.list_results.count()):
+            item = self.list_results.item(i)
+            if item.checkState() == Qt.CheckState.Checked:
+                cand = item.data(Qt.ItemDataRole.UserRole)
+                if isinstance(cand, AppCandidate):
+                    checked.append(cand)
+        return checked
+
+    def _refresh_selection_summary(self) -> None:
+        checked = self._checked_candidates()
+        self._updating_preview = True
+        try:
+            if not checked:
+                self.lbl_target_manifest.setText("Selected: <i>check one or more items above</i>")
+                self.edit_entry.clear()
+                self.edit_entry.setReadOnly(True)
+                self.btn_add.setText("Add Selected App")
+                self.btn_add.setEnabled(False)
+            elif len(checked) == 1:
+                cand = checked[0]
+                if cand.target_manifest == "packages.txt":
+                    self.lbl_target_manifest.setText(
+                        "Target: <b>payload/packages.txt</b> (Official Arch repo — installed via pacstrap &amp; updated by gworker-update)"
+                    )
+                else:
+                    self.lbl_target_manifest.setText(
+                        "Target: <b>payload/apps.txt</b> (Portable app — installed into ~/Apps &amp; managed by appima)"
+                    )
+                self.edit_entry.setReadOnly(False)
+                self.edit_entry.setText(cand.install_entry)
+                self.btn_add.setText("Add Selected App")
+                self.btn_add.setEnabled(bool(cand.install_entry.strip()))
+            else:
+                pkg_entries = [c.install_entry for c in checked if c.target_manifest == "packages.txt"]
+                app_entries = [c.title for c in checked if c.target_manifest == "apps.txt"]
+                parts: list[str] = []
+                if pkg_entries:
+                    parts.append(f"<b>packages.txt:</b> {', '.join(pkg_entries)}")
+                if app_entries:
+                    parts.append(f"<b>apps.txt:</b> {', '.join(app_entries)}")
+                self.lbl_target_manifest.setText(f"Selected ({len(checked)} items): " + " · ".join(parts))
+                self.edit_entry.setReadOnly(True)
+                self.edit_entry.setText(" | ".join(c.install_entry for c in checked))
+                self.btn_add.setText(f"Add {len(checked)} Selected Apps")
+                self.btn_add.setEnabled(True)
+        finally:
+            self._updating_preview = False
+
+    def _on_entry_edited(self) -> None:
+        if self._updating_preview:
+            return
+        checked = self._checked_candidates()
+        if len(checked) == 1:
+            self.btn_add.setEnabled(bool(self.edit_entry.text().strip()))
 
     def _accept_selected(self) -> None:
-        if not self._selected_candidate:
+        checked = self._checked_candidates()
+        if not checked:
             return
-        entry = self.edit_entry.text().strip()
-        if not entry:
+        if len(checked) == 1:
+            entry = self.edit_entry.text().strip()
+            if not entry:
+                return
+            self.chosen_entries = [(checked[0].target_manifest, entry)]
+        else:
+            self.chosen_entries = [(c.target_manifest, c.install_entry.strip()) for c in checked if c.install_entry.strip()]
+
+        if not self.chosen_entries:
             return
-        self.chosen_manifest = self._selected_candidate.target_manifest
-        self.chosen_entry = entry
+        self.chosen_manifest, self.chosen_entry = self.chosen_entries[0]
         self.accept()

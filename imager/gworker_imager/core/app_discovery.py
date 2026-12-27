@@ -505,7 +505,7 @@ def lookup_arch_package_exact(pkgname: str) -> AppCandidate | None:
     return None
 
 
-def search_arch_official(query: str, max_results: int = 4, extra_hints: list[str] | None = None) -> list[AppCandidate]:
+def search_arch_official(query: str, max_results: int = 8, extra_hints: list[str] | None = None) -> list[AppCandidate]:
     """Search official Arch Linux Core & Extra repositories (strictly zero AUR)."""
     q = query.strip()
     if not q:
@@ -555,8 +555,8 @@ def search_arch_official(query: str, max_results: int = 4, extra_hints: list[str
 
     scored.sort(key=lambda pair: (pair[0], len(pair[1].install_entry), pair[1].install_entry))
     out = list(found.values())
-    # If we already have exact match(es), keep secondary Arch suggestions concise (max 2 extras)
-    limit = min(max_results, len(out) + 2) if out else max_results
+    # If we already have exact match(es), keep secondary Arch suggestions (plugins/companions) concise
+    limit = min(max_results, len(out) + 4) if out else max_results
     for _score, cand in scored:
         if len(out) >= limit:
             break
