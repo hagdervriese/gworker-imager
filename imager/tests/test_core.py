@@ -196,6 +196,7 @@ class TestCore(unittest.TestCase):
         self.assertTrue(enabled["@android-studio"])
         self.assertTrue(enabled["@lm-studio"])
         self.assertTrue(enabled["https://github.com/hagdervriese/gworker-janitor"])
+        self.assertTrue(enabled["https://github.com/hagdervriese/looky"])
 
         with tempfile.TemporaryDirectory() as td:
             dest = Path(td) / "apps.txt"

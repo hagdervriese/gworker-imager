@@ -94,7 +94,6 @@ konsole
 kate
 spectacle
 ark
-gwenview
 kcalc
 kinfocenter
 plasma-systemmonitor

@@ -16,3 +16,6 @@
 
 # Arch System Health Command Center & Quiet Watcher
 https://github.com/hagdervriese/gworker-janitor | gWorker Janitor | *x86_64.AppImage
+
+# Fast minimalist Image & PDF Viewer (set as default viewer)
+https://github.com/hagdervriese/looky | Looky | *linux-x86_64.tar.gz

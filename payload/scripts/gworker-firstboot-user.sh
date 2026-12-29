@@ -412,6 +412,17 @@ NoDisplay=true
 EOF
         echo "[$(date -Is)] Scheduled one-shot gWorker Janitor welcome launch for next boot."
     fi
+
+    # Register Looky as default Image & PDF viewer if installed via appima
+    LOOKY_DESKTOP="${HOME}/.local/share/applications/appima-looky.desktop"
+    if [[ -f "$LOOKY_DESKTOP" ]] && command -v xdg-mime >/dev/null 2>&1; then
+        LOOKY_MIMES="$(awk -F= '/^MimeType=/ {print $2; exit}' "$LOOKY_DESKTOP" | tr ';' ' ')"
+        if [[ -n "$LOOKY_MIMES" ]]; then
+            # shellcheck disable=SC2086
+            xdg-mime default appima-looky.desktop $LOOKY_MIMES || true
+            echo "[$(date -Is)] Set Looky (appima-looky.desktop) as default Image & PDF viewer."
+        fi
+    fi
 fi
 
 # --- 5b. Install Official Antigravity CLI (`agy`) to ~/.local/bin/agy ---------

@@ -39,6 +39,12 @@ BUILTIN_APPS: list[BuiltinAppSpec] = [
         line="https://github.com/hagdervriese/gworker-janitor | gWorker Janitor | *x86_64.AppImage",
         description="Arch System Health Command Center & Quiet Watcher",
     ),
+    BuiltinAppSpec(
+        key="https://github.com/hagdervriese/looky",
+        display_name="Looky",
+        line="https://github.com/hagdervriese/looky | Looky | *linux-x86_64.tar.gz",
+        description="Fast minimalist Image & PDF Viewer (set as default viewer)",
+    ),
 ]
 
 
