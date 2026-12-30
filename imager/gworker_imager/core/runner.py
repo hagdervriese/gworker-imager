@@ -159,6 +159,8 @@ def build_make_usb_cmd(
         cmd += ["--update-payload", target]
         if overwrite_config:
             cmd.append("--overwrite-config")
+    elif mode == "update-config":
+        cmd += ["--update-config", target]
     elif mode == "clear-cache":
         cmd += ["--clear-cache", target, "--yes"]
     elif mode == "image":

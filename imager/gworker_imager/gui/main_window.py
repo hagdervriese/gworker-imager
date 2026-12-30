@@ -68,7 +68,12 @@ from gworker_imager.core.runner import (
     inspect_vm_image_cache,
     run_streaming_command,
 )
-from gworker_imager.core.usb import UsbDevice, find_mounted_gworker_conf, list_usb_devices
+from gworker_imager.core.usb import (
+    UsbDevice,
+    find_mounted_gworker_conf,
+    list_usb_devices,
+    write_presets_to_mounted_stick,
+)
 from gworker_imager.gui.add_app_dialog import AddAppWizardDialog
 
 
@@ -628,7 +633,7 @@ class ImagerMainWindow(QMainWindow):
             "Create / Upgrade USB Stick (3-partition: GWORK_BOOT + GWORKER + persistent GWORK_CACHE)"
         )
         self.rb_usb_payload = QRadioButton(
-            "Quick-Update Existing USB Payload Only (2s — updates Partition 2 GWORKER; keeps Boot & Cache)"
+            "Quick-Update Existing USB Scripts & Presets (2s — updates Partition 2 GWORKER; keeps Boot & Cache)"
         )
         self.rb_usb_full.setChecked(True)
         for rb in (self.rb_usb_full, self.rb_usb_payload):
@@ -664,6 +669,13 @@ class ImagerMainWindow(QMainWindow):
         self.btn_usb_save_only = QPushButton("Save Config Files")
         self.btn_usb_save_only.clicked.connect(self._save_all_configs)
 
+        self.btn_update_presets_usb = QPushButton("Update Presets on Stick")
+        self.btn_update_presets_usb.setToolTip(
+            "Rewrite only gworker.conf (Wi-Fi, credentials, presets), apps.txt & packages.txt on an existing gWorker stick"
+        )
+        self.btn_update_presets_usb.setEnabled(False)
+        self.btn_update_presets_usb.clicked.connect(self._run_update_presets_usb)
+
         self.btn_write_usb = QPushButton("Write / Update USB Stick")
         self.btn_write_usb.setStyleSheet("font-weight: bold; padding: 6px 14px;")
         self.btn_write_usb.clicked.connect(self._run_write_usb)
@@ -673,6 +685,7 @@ class ImagerMainWindow(QMainWindow):
         self.btn_usb_cancel.clicked.connect(self._cancel_running_task)
 
         act_row.addWidget(self.btn_usb_save_only)
+        act_row.addWidget(self.btn_update_presets_usb)
         act_row.addWidget(self.btn_write_usb)
         act_row.addStretch()
         act_row.addWidget(self.btn_usb_cancel)
@@ -1172,8 +1185,19 @@ class ImagerMainWindow(QMainWindow):
             self._seed_vm_cache_initialized = False
 
         dev = self._selected_usb()
+        can_update_presets = bool(dev and dev.has_gworker_payload and not self._busy)
+        self.btn_update_presets_usb.setEnabled(can_update_presets)
+        if can_update_presets:
+            self.btn_update_presets_usb.setToolTip(
+                f"Rewrite only presets (gworker.conf, apps.txt, packages.txt) on {dev.path} — Boot & GWORK_CACHE untouched."
+            )
+        else:
+            self.btn_update_presets_usb.setToolTip(
+                "Plug in and select an existing gWorker USB stick to update presets only."
+            )
+
         if dev:
-            mode_txt = "Payload-only quick update" if is_payload_only else "Full 3-partition USB stick"
+            mode_txt = "Scripts & presets quick update" if is_payload_only else "Full 3-partition USB stick"
             tgt_desc = f"{dev.display_label} — <i>{mode_txt}</i>"
         else:
             tgt_desc = "<span style='color:#e06c75;'>No USB drive selected!</span>"
@@ -1199,6 +1223,8 @@ class ImagerMainWindow(QMainWindow):
         self.btn_vm_cancel.setEnabled(busy)
         self.btn_write_usb.setEnabled(not busy)
         self.btn_usb_save_only.setEnabled(not busy)
+        dev = self._selected_usb()
+        self.btn_update_presets_usb.setEnabled(bool(dev and dev.has_gworker_payload and not busy))
         self.btn_usb_cancel.setEnabled(busy)
         self.vm_progress.setVisible(busy and self._active_task_target == "vm")
         self.usb_progress.setVisible(busy and self._active_task_target == "usb")
@@ -1440,6 +1466,70 @@ class ImagerMainWindow(QMainWindow):
             return f"VM image ready: {target}"
 
         self._start_worker(_task, lambda m: QMessageBox.information(self, "VM Image Ready", m), target="vm")
+
+    def _run_update_presets_usb(self) -> None:
+        if not self._save_all_configs(quiet=True):
+            return
+
+        dev = self._selected_usb()
+        if not dev or not dev.has_gworker_payload:
+            QMessageBox.warning(
+                self,
+                "No gWorker Stick Selected",
+                "Plug in an existing gWorker USB stick, click Refresh, and select it first.",
+            )
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "Update Presets on Stick",
+            f"Rewrite presets (gworker.conf, apps.txt, packages.txt) on:\n{dev.display_label}\n\n"
+            "Boot ISO, installer scripts, and Partition 3 (GWORK_CACHE) will NOT be touched.\n\nContinue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        self.usb_log_view.clear()
+        # Fast path: if Partition 2 (GWORKER) is already mounted & writable, copy directly without pkexec!
+        mounted_mp = write_presets_to_mounted_stick(dev, self.paths.payload_dir)
+        if mounted_mp is not None:
+            self.usb_log_view.appendPlainText(
+                f"[ OK ] Updated gworker.conf, apps.txt, and packages.txt directly on {mounted_mp} (synced).\n"
+                "[DONE] Presets updated on USB stick (Boot, scripts & GWORK_CACHE untouched)."
+            )
+            QMessageBox.information(
+                self,
+                "Presets Updated",
+                f"Successfully updated presets on {dev.path} ({mounted_mp}).\n\n"
+                "You can safely eject the stick and boot your target PC.",
+            )
+            return
+
+        # Fallback: mount Partition 2 cleanly via make-usb.sh --update-config
+        cmd = build_make_usb_cmd(
+            self.paths,
+            "update-config",
+            dev.path,
+            use_pkexec=True,
+        )
+        self.usb_log_view.appendPlainText(f"$ {' '.join(cmd)}\n")
+
+        def _task(log, _prog, cancel) -> str:
+            rc = run_streaming_command(cmd, on_line=log, cancel_event=cancel, cwd=self.paths.repo_root)
+            if rc != 0:
+                raise RuntimeError(f"make-usb.sh exited with code {rc}")
+            return f"Updated presets on {dev.path}"
+
+        self._start_worker(
+            _task,
+            lambda m: QMessageBox.information(
+                self,
+                "Presets Updated",
+                f"{m}\n\nBoot ISO, scripts, and GWORK_CACHE were not touched.",
+            ),
+            target="usb",
+        )
 
     def _run_write_usb(self) -> None:
         if not self._save_all_configs(quiet=True):

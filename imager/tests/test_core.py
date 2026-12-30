@@ -34,7 +34,7 @@ from gworker_imager.core.packages_manifest import (
 )
 from gworker_imager.core.paths import discover_paths
 from gworker_imager.core.runner import build_make_usb_cmd, build_vm_cmd, inspect_vm_image_cache
-from gworker_imager.core.usb import parse_lsblk_usb_devices
+from gworker_imager.core.usb import parse_lsblk_usb_devices, write_presets_to_mounted_stick
 
 
 class TestCore(unittest.TestCase):
@@ -232,8 +232,47 @@ class TestCore(unittest.TestCase):
         )
         self.assertIn("--overwrite-config", cmd_img)
 
+        cmd_cfg = build_make_usb_cmd(
+            self.paths,
+            "update-config",
+            "/dev/sda",
+            use_pkexec=True,
+        )
+        self.assertEqual(cmd_cfg[0], "pkexec")
+        self.assertIn("--update-config", cmd_cfg)
+        self.assertIn("/dev/sda", cmd_cfg)
+
         cmd_vm = build_vm_cmd(self.paths, "boot-disk")
         self.assertEqual(cmd_vm[-1], "--boot-disk")
+
+    def test_write_presets_to_mounted_stick(self) -> None:
+        from gworker_imager.core.usb import UsbDevice
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "payload"
+            mnt = Path(td) / "mnt"
+            src.mkdir()
+            mnt.mkdir()
+            (src / "gworker.conf").write_text('WIFI_SSID="MyNet"\n', encoding="utf-8")
+            (src / "apps.txt").write_text("@antigravity | Antigravity\n", encoding="utf-8")
+            (src / "packages.txt").write_text("base\n", encoding="utf-8")
+            (mnt / "install.sh").write_text("# existing installer\n", encoding="utf-8")
+
+            dev = UsbDevice(
+                path="/dev/sda",
+                model="Ultra",
+                vendor="SanDisk",
+                size_bytes=64_000_000_000,
+                has_gwork_boot=True,
+                has_gworker_payload=True,
+                has_gwork_cache=True,
+                cache_size_bytes=59_000_000_000,
+                payload_mountpoint=str(mnt),
+            )
+            result = write_presets_to_mounted_stick(dev, src)
+            self.assertEqual(result, mnt)
+            self.assertIn('WIFI_SSID="MyNet"', (mnt / "gworker.conf").read_text(encoding="utf-8"))
+            self.assertEqual((mnt / "install.sh").read_text(encoding="utf-8"), "# existing installer\n")
 
     def test_inspect_vm_image_cache(self) -> None:
         with tempfile.TemporaryDirectory() as td:

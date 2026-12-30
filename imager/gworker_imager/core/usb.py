@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -131,3 +133,26 @@ def find_mounted_gworker_conf(dev: UsbDevice) -> Path | None:
         return None
     candidate = Path(dev.payload_mountpoint) / "gworker.conf"
     return candidate if candidate.is_file() else None
+
+
+def write_presets_to_mounted_stick(dev: UsbDevice, payload_dir: Path) -> Path | None:
+    """Directly update gworker.conf, apps.txt & packages.txt on an already-mounted writable GWORKER partition.
+
+    Returns the mountpoint Path on success, or None if the stick is not mounted/writable
+    (so the caller can fall back to `pkexec make-usb.sh --update-config`).
+    """
+    if not dev.has_gworker_payload or not dev.payload_mountpoint:
+        return None
+    mp = Path(dev.payload_mountpoint)
+    if not mp.is_dir() or not os.access(mp, os.W_OK):
+        return None
+    try:
+        for fname in ("gworker.conf", "apps.txt", "packages.txt"):
+            src = payload_dir / fname
+            if src.is_file():
+                shutil.copyfile(src, mp / fname)
+        if hasattr(os, "sync"):
+            os.sync()
+        return mp
+    except OSError:
+        return None

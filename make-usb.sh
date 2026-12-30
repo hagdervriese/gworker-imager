@@ -50,6 +50,7 @@ Usage:
   sudo $0 --image <path.img> [--size-mb 10240] [--iso <path.iso>] [--clear-cache] [--yes]
   sudo $0 --device </dev/sdX> [--iso <path.iso>] [--clear-cache] [--overwrite-config] [--yes]
   sudo $0 --update-payload </dev/sdX | path.img> [--overwrite-config]
+  sudo $0 --update-config </dev/sdX | path.img>
   sudo $0 --clear-cache </dev/sdX | path.img> [--yes]
 
 Options:
@@ -58,6 +59,7 @@ Options:
   --size-mb <MiB>        Total size for a new --image (default: 10240 MiB = 10 GiB)
   --device </dev/sdX>    Write/upgrade gWorker on a USB drive (preserves GWORK_CACHE!)
   --update-payload <tgt> Update ONLY Partition 2 (GWORKER) scripts & manifests
+  --update-config <tgt>  Update ONLY presets (gworker.conf, apps.txt, packages.txt) on Partition 2
   --overwrite-config     Also overwrite existing gworker.conf on Partition 2
   --clear-cache [tgt]    Explicitly wipe Partition 3 (GWORK_CACHE)
   --iso <path>           Explicit ISO path (default: auto-fetches official Arch ISO)
@@ -74,6 +76,7 @@ while (( $# > 0 )); do
         --size-mb)          IMAGE_SIZE_MB="${2:-}"; shift 2 ;;
         --device)           MODE="device"; TARGET="${2:-}"; shift 2 ;;
         --update-payload)   MODE="update"; TARGET="${2:-}"; shift 2 ;;
+        --update-config)    MODE="update-config"; TARGET="${2:-}"; shift 2 ;;
         --overwrite-config) OVERWRITE_CONFIG="true"; shift ;;
         --yes|-y)           ASSUME_YES="true"; shift ;;
         --clear-cache)
@@ -365,6 +368,39 @@ if [[ "$MODE" == "clear-cache" ]]; then
     sync
     umount "${TMP_MNT}/cache"
     echo "[ OK ] Cleared GWORK_CACHE on ${TARGET}."
+    exit 0
+fi
+
+# --- Mode: Update Presets / Config Files Only (Partition 2 GWORKER) -----------
+if [[ "$MODE" == "update-config" ]]; then
+    DEV="$TARGET"
+    if [[ -f "$TARGET" ]]; then
+        LOOP_DEV="$(losetup --find --show --partscan "$TARGET")"
+        DEV="$LOOP_DEV"
+        sleep 1
+    fi
+    [[ -b "$DEV" ]] || { echo "[ERR] Not a block device or image file: $TARGET" >&2; exit 1; }
+
+    P2="$(part_dev "$DEV" 2)"
+    [[ -b "$P2" && "$(blkid -s LABEL -o value "$P2" 2>/dev/null || true)" == "GWORKER" ]] || {
+        echo "[ERR] No GWORKER partition (Partition 2) found on ${TARGET}." >&2
+        exit 1
+    }
+
+    umount "$P2" 2>/dev/null || true
+    mount "$P2" "${TMP_MNT}/payload"
+    for cfg_file in gworker.conf apps.txt packages.txt; do
+        if [[ -f "${PAYLOAD_DIR}/${cfg_file}" ]]; then
+            cp --no-preserve=ownership,mode "${PAYLOAD_DIR}/${cfg_file}" "${TMP_MNT}/payload/${cfg_file}"
+            echo "[INFO] Updated ${cfg_file} on Partition 2 (GWORKER)."
+        elif [[ "$cfg_file" == "gworker.conf" && -f "${PAYLOAD_DIR}/gworker.conf.example" ]]; then
+            cp --no-preserve=ownership,mode "${PAYLOAD_DIR}/gworker.conf.example" "${TMP_MNT}/payload/gworker.conf"
+            echo "[INFO] Updated gworker.conf from template on Partition 2 (GWORKER)."
+        fi
+    done
+    sync
+    umount "${TMP_MNT}/payload"
+    echo "[ OK ] Updated presets (gworker.conf, apps.txt, packages.txt) on ${TARGET} (Boot, scripts & GWORK_CACHE untouched)."
     exit 0
 fi
 
